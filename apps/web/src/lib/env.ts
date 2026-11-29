@@ -1,7 +1,9 @@
 import {
   PM_AMM_PROGRAM_ID_STR,
+  normalizeCluster,
   resolveClusterConfig,
   type ClusterConfig,
+  type SolanaCluster,
 } from "@predict-pulse/shared";
 
 export interface WebRuntimeConfig {
@@ -12,9 +14,12 @@ export interface WebRuntimeConfig {
 export interface LoadWebRuntimeOptions {
   env?: Record<string, string | undefined>;
   location?: { hostname?: string } | null;
+  clusterOverride?: SolanaCluster | null;
+  rpcOverride?: string;
 }
 
 const RPC_OVERRIDE_STORAGE_KEY = "predict-pulse:rpc-override";
+const CLUSTER_OVERRIDE_STORAGE_KEY = "predict-pulse:cluster-override";
 const DEFAULT_LOCAL_RESOLVER_URL = "http://localhost:8787";
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
@@ -97,18 +102,54 @@ export function setSavedRpcOverride(url: string): void {
   }
 }
 
+export function getSavedClusterOverride(): SolanaCluster | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(CLUSTER_OVERRIDE_STORAGE_KEY)?.trim().toLowerCase();
+    if (raw === "devnet") return "devnet";
+    if (raw === "mainnet-beta" || raw === "mainnet") return "mainnet-beta";
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSavedClusterOverride(cluster: SolanaCluster | ""): void {
+  try {
+    const prev = getSavedClusterOverride();
+    if (!cluster) {
+      globalThis.localStorage?.removeItem(CLUSTER_OVERRIDE_STORAGE_KEY);
+    } else {
+      globalThis.localStorage?.setItem(CLUSTER_OVERRIDE_STORAGE_KEY, normalizeCluster(cluster));
+    }
+    if (prev !== (cluster ? normalizeCluster(cluster) : null)) {
+      // Clear RPC override when switching clusters so devnet/mainnet RPCs never mix.
+      globalThis.localStorage?.removeItem(RPC_OVERRIDE_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadWebRuntimeConfig(
   options: LoadWebRuntimeOptions = {},
 ): WebRuntimeConfig {
   const env = options.env ?? getViteEnv();
-  const rpcOverride = getSavedRpcOverride();
+  const rpcOverride = options.rpcOverride ?? getSavedRpcOverride();
+  const envCluster = normalizeCluster(env.VITE_SOLANA_CLUSTER);
+  const clusterOverride =
+    options.clusterOverride !== undefined
+      ? options.clusterOverride
+      : getSavedClusterOverride();
+  const activeCluster = clusterOverride ?? envCluster;
+  const clusterOverriddenDifferent =
+    clusterOverride !== null && clusterOverride !== envCluster;
 
   const clusterConfig = resolveClusterConfig({
-    cluster: env.VITE_SOLANA_CLUSTER,
-    rpcUrl: rpcOverride || env.VITE_RPC_URL,
+    cluster: activeCluster,
+    rpcUrl: rpcOverride || (clusterOverriddenDifferent ? "" : env.VITE_RPC_URL),
     mainnetPythRpcUrl: env.VITE_MAINNET_PYTH_RPC_URL,
     programId: env.VITE_PM_AMM_PROGRAM_ID || PM_AMM_PROGRAM_ID_STR,
-    collateralMint: env.VITE_COLLATERAL_MINT,
+    collateralMint: clusterOverriddenDifferent ? "" : env.VITE_COLLATERAL_MINT,
   });
 
   const defaultResolverUrl = resolveDefaultResolverUrl(options.location);

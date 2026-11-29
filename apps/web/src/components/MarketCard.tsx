@@ -110,7 +110,7 @@ export function MarketCard({
       : null;
 
   return (
-    <div className="group flex flex-col justify-between rounded-2xl border border-slate-800/90 bg-[#0b111c]/90 p-4 transition-all hover:border-emerald-500/40 hover:bg-[#0e1524]">
+    <div className="group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111218] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-400/35 hover:bg-[#151720]">
       <div>
         {/* Top Row: Asset + Status Badge */}
         <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -282,7 +282,7 @@ export function MarketCard({
             <button
               type="button"
               onClick={() => onOpenTrade(market, "usdcToYes")}
-              className="flex items-center justify-between rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-2 text-xs font-bold text-emerald-200 transition-all hover:bg-emerald-500 hover:text-slate-950"
+              className="flex items-center justify-between rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-2 text-xs font-bold text-emerald-200 transition-all hover:bg-emerald-500 hover:text-slate-950 active:scale-[0.97]"
             >
               <span className="inline-flex items-center gap-1 truncate">
                 {labels.isBullishYes ? (
@@ -302,7 +302,7 @@ export function MarketCard({
             <button
               type="button"
               onClick={() => onOpenTrade(market, "usdcToNo")}
-              className="flex items-center justify-between rounded-xl border border-rose-400/35 bg-rose-500/15 px-2.5 py-2 text-xs font-bold text-rose-200 transition-all hover:bg-rose-500 hover:text-white"
+              className="flex items-center justify-between rounded-xl border border-rose-400/35 bg-rose-500/15 px-2.5 py-2 text-xs font-bold text-rose-200 transition-all hover:bg-rose-500 hover:text-white active:scale-[0.97]"
             >
               <span className="inline-flex items-center gap-1 truncate">
                 {labels.isBullishYes ? (

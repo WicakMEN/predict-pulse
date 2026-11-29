@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import {
   Activity,
@@ -6,6 +7,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  HelpCircle,
   KeyRound,
   RefreshCw,
   RotateCcw,
@@ -20,7 +22,12 @@ import { maskRpcUrl, shortenAddress, type ClusterConfig } from "@predict-pulse/s
 import type { BurnerStatus } from "../hooks/useBurnerWallet";
 import type { BurnerBalances, FundBurnerResult } from "../lib/burner";
 import type { ResolverHealthView } from "../lib/market-client";
-import { getSavedRpcOverride, isValidHttpUrl, setSavedRpcOverride } from "../lib/env";
+import {
+  getSavedRpcOverride,
+  isValidHttpUrl,
+  setSavedClusterOverride,
+  setSavedRpcOverride,
+} from "../lib/env";
 
 export type WalletMode = "burner" | "adapter";
 
@@ -42,6 +49,7 @@ interface WalletBarProps {
   onExportBurner: () => string | null;
   onImportBurner: (secret: string) => void;
   onResetBurner: () => void;
+  onOpenGuide?: () => void;
   onNotify: (kind: "success" | "error" | "info", msg: string) => void;
 }
 
@@ -64,12 +72,19 @@ export function WalletBar(props: WalletBarProps) {
     onExportBurner,
     onImportBurner,
     onResetBurner,
+    onOpenGuide,
     onNotify,
   } = props;
+
+  const { wallets: adapterWallets, connected: adapterConnected } = useWallet();
+  const hasExtensionWallet = adapterWallets.some(
+    (w) => w.readyState === "Installed" || w.readyState === "Loadable",
+  );
 
   const [copied, setCopied] = useState(false);
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [showRpcModal, setShowRpcModal] = useState(false);
+  const [showExtensionHelpModal, setShowExtensionHelpModal] = useState(false);
   const [importInput, setImportInput] = useState("");
   const [rpcInput, setRpcInput] = useState(() => getSavedRpcOverride());
   const [rpcError, setRpcError] = useState<string | null>(null);
@@ -84,16 +99,17 @@ export function WalletBar(props: WalletBarProps) {
     balances.sol < 0.002;
 
   useEffect(() => {
-    if (!showKeyModal && !showRpcModal) return;
+    if (!showKeyModal && !showRpcModal && !showExtensionHelpModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setShowKeyModal(false);
         setShowRpcModal(false);
+        setShowExtensionHelpModal(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showKeyModal, showRpcModal]);
+  }, [showKeyModal, showRpcModal, showExtensionHelpModal]);
 
   const copyText = async (text: string, successMessage?: string) => {
     try {
@@ -147,28 +163,32 @@ export function WalletBar(props: WalletBarProps) {
 
   return (
     <>
-      <header className="border-b border-slate-800/80 bg-[#070b12]/90 backdrop-blur-xl md:sticky md:top-0 md:z-30">
+      <header className="border-b border-white/[0.08] bg-[#090a0f]/90 backdrop-blur-xl md:sticky md:top-0 md:z-30">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           {/* Brand + Cluster Status */}
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400/20 via-cyan-400/15 to-slate-900 ring-1 ring-emerald-400/40">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-400/35">
               <Activity className="h-5 w-5 text-emerald-400" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-white">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-base font-extrabold tracking-tight text-white">
                   PredictPulse
                 </span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider ${
+                <button
+                  type="button"
+                  onClick={() => setShowRpcModal(true)}
+                  className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wider transition-transform active:scale-[0.97] ${
                     clusterConfig.isMainnet
-                      ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30"
-                      : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30"
+                      ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35 hover:bg-amber-500/25"
+                      : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/35 hover:bg-emerald-500/25"
                   }`}
+                  title="Switch between Devnet (Free Demo) & Mainnet (Real USDC)"
                 >
-                  <span className="uppercase">{clusterConfig.cluster}</span> •{" "}
-                  {clusterConfig.collateralSymbol}
-                </span>
+                  {clusterConfig.isMainnet
+                    ? "MAINNET • REAL USDC"
+                    : "DEVNET • DEMO mUSDC"}
+                </button>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                 <button
@@ -203,8 +223,19 @@ export function WalletBar(props: WalletBarProps) {
             </div>
           </div>
 
-          {/* Wallet Controls */}
+          {/* Wallet & Guide Controls */}
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenGuide && (
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-emerald-400/40 hover:text-white active:scale-[0.98]"
+                title="How to Play & Real USDC Guide"
+              >
+                <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Guide</span>
+              </button>
+            )}
             {!clusterConfig.isMainnet && (
               <div className="flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-slate-800">
                 <button
@@ -369,7 +400,18 @@ export function WalletBar(props: WalletBarProps) {
                     </button>
                   </div>
                 )}
-                <WalletMultiButton />
+                {!adapterConnected && !hasExtensionWallet ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowExtensionHelpModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition-transform hover:bg-emerald-400 active:scale-[0.98]"
+                  >
+                    <Wallet className="h-3.5 w-3.5" />
+                    Connect Phantom / Solflare
+                  </button>
+                ) : (
+                  <WalletMultiButton />
+                )}
               </div>
             )}
           </div>
@@ -511,38 +553,77 @@ export function WalletBar(props: WalletBarProps) {
         </div>
       )}
 
-      {/* RPC Endpoint Modal */}
+      {/* Network & RPC Endpoint Modal */}
       {showRpcModal && (
         <div
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowRpcModal(false);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="pp-animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0b111c] p-5 shadow-2xl">
+          <div className="pp-animate-modal w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#111218] p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-base font-semibold text-white">
-                RPC Endpoint Override
+              <h3 className="text-base font-bold text-white">
+                Network &amp; RPC Settings
               </h3>
               <button
                 type="button"
                 onClick={() => setShowRpcModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mb-3 text-xs text-slate-400">
-              Switch between Public Devnet, OrbitFlare SG, Helius, or QuickNode without
-              rebuilding (active cluster:{" "}
-              <code className="text-emerald-300">{clusterConfig.cluster}</code>). Leave
-              empty to use <code className="text-slate-300">VITE_RPC_URL</code>.
+
+            {/* Devnet vs Mainnet Switcher */}
+            <div className="mb-4 rounded-xl border border-white/[0.08] bg-zinc-950/70 p-3">
+              <div className="mb-2 text-[11px] font-semibold text-zinc-300">
+                Select Network
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedClusterOverride("devnet");
+                    window.location.reload();
+                  }}
+                  className={`rounded-xl px-3 py-2 text-left text-xs transition-all ${
+                    !clusterConfig.isMainnet
+                      ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40"
+                      : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  }`}
+                >
+                  <div className="font-bold">Devnet Demo</div>
+                  <div className="text-[10px] opacity-80">Free 1,000 mUSDC + Burner</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedClusterOverride("mainnet-beta");
+                    window.location.reload();
+                  }}
+                  className={`rounded-xl px-3 py-2 text-left text-xs transition-all ${
+                    clusterConfig.isMainnet
+                      ? "bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40"
+                      : "bg-zinc-900 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                  }`}
+                >
+                  <div className="font-bold">Mainnet-Beta</div>
+                  <div className="text-[10px] opacity-80">Real USDC + Phantom</div>
+                </button>
+              </div>
+            </div>
+
+            <p className="mb-3 text-xs text-zinc-400">
+              Switch RPC between Public, OrbitFlare SG, Helius, or QuickNode without
+              rebuilding. Leave empty to use default for{" "}
+              <code className="text-emerald-300">{clusterConfig.cluster}</code>.
             </p>
             <div className="mb-2.5 flex flex-wrap gap-1.5">
               {[
                 { label: "Public Devnet", url: "https://api.devnet.solana.com" },
                 { label: "OrbitFlare Template", url: "https://rpc.orbitflare.com/?api-key=" },
-                { label: "Helius Template", url: "https://devnet.helius-rpc.com/?api-key=" },
+                { label: "Helius Template", url: "https://mainnet.helius-rpc.com/?api-key=" },
               ].map((preset) => (
                 <button
                   key={preset.label}
@@ -551,7 +632,7 @@ export function WalletBar(props: WalletBarProps) {
                     setRpcInput(preset.url);
                     setRpcError(null);
                   }}
-                  className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
+                  className="rounded-md border border-white/[0.08] bg-zinc-900 px-2 py-1 text-[10px] font-medium text-zinc-300 hover:border-cyan-500/40 hover:text-cyan-300"
                 >
                   {preset.label}
                 </button>
@@ -565,7 +646,7 @@ export function WalletBar(props: WalletBarProps) {
                 setRpcError(null);
               }}
               placeholder="https://rpc.orbitflare.com/?api-key=..."
-              className="mb-2 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+              className="mb-2 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
             />
             {rpcError && (
               <p className="mb-3 text-xs text-rose-400">{rpcError}</p>
@@ -574,12 +655,13 @@ export function WalletBar(props: WalletBarProps) {
               <button
                 type="button"
                 onClick={() => {
+                  setSavedClusterOverride("");
                   setSavedRpcOverride("");
                   window.location.reload();
                 }}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800"
               >
-                Reset Default
+                Reset Defaults
               </button>
               <button
                 type="button"
@@ -592,9 +674,99 @@ export function WalletBar(props: WalletBarProps) {
                   setSavedRpcOverride(trimmed);
                   window.location.reload();
                 }}
-                className="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
               >
-                Save & Reload
+                Save &amp; Reload
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Extension Wallet Helper Modal (avoids empty Wallet Adapter modal) */}
+      {showExtensionHelpModal && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowExtensionHelpModal(false);
+          }}
+          className="pp-animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
+          <div className="pp-animate-modal w-full max-w-md rounded-2xl border border-white/[0.1] bg-[#111218] p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-base font-bold text-white">
+                <Wallet className="h-4 w-4 text-emerald-400" />
+                Connect a Solana Browser Wallet
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowExtensionHelpModal(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-zinc-300">
+              No Solana browser extension (Phantom, Solflare, or Backpack) was detected
+              in this browser profile yet.
+            </p>
+
+            <div className="my-4 space-y-2 text-xs">
+              <a
+                href="https://phantom.app/"
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-zinc-950/70 px-3.5 py-2.5 font-semibold text-white hover:border-emerald-400/40"
+              >
+                <span>Install Phantom Extension</span>
+                <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
+              </a>
+              <a
+                href="https://solflare.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-zinc-950/70 px-3.5 py-2.5 font-semibold text-white hover:border-cyan-400/40"
+              >
+                <span>Install Solflare Extension</span>
+                <ExternalLink className="h-3.5 w-3.5 text-cyan-400" />
+              </a>
+            </div>
+
+            <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-[11px] leading-relaxed text-amber-200">
+              {clusterConfig.isMainnet ? (
+                <>
+                  <strong>Mainnet Real USDC Mode:</strong> Once Phantom is installed and
+                  holding USDC + SOL, reload this page to connect and trade real funds.
+                </>
+              ) : (
+                <>
+                  <strong>Playing on Devnet?</strong> In Phantom open{" "}
+                  <em>Settings → Developer Settings → Testnet Mode → Solana Devnet</em>. Or
+                  just use our instant <strong>1-Tap Burner</strong> with 1,000 free
+                  demo mUSDC right now!
+                </>
+              )}
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2">
+              {!clusterConfig.isMainnet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onWalletModeChange("burner");
+                    setShowExtensionHelpModal(false);
+                  }}
+                  className="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Use 1-Tap Burner Instead
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowExtensionHelpModal(false)}
+                className="rounded-xl border border-zinc-700 px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+              >
+                Close
               </button>
             </div>
           </div>

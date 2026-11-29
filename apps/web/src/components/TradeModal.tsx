@@ -50,6 +50,8 @@ import {
   getOutcomeDirectionLabels,
   type UiViewMode,
 } from "../lib/ux-helpers";
+import { ConfettiBurst } from "./ConfettiBurst";
+import { LivePriceSparkline } from "./LivePriceSparkline";
 import { formatUsd } from "./OracleTickerStrip";
 
 interface TradeModalProps {
@@ -109,6 +111,7 @@ export function TradeModal(props: TradeModalProps) {
   const [rawMarket, setRawMarket] = useState<MarketAccount | null>(null);
   const [position, setPosition] = useState<UserMarketPosition | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confettiKey, setConfettiKey] = useState(0);
   const [lastConfirmedShare, setLastConfirmedShare] = useState<{
     kind: "call" | "win";
     sideLabel: string;
@@ -345,6 +348,7 @@ export function TradeModal(props: TradeModalProps) {
         multiplier: stakeNum > 0 ? `${(outNum / stakeNum).toFixed(2)}x` : undefined,
         txSig: sig,
       });
+      setConfettiKey((k) => k + 1);
     }
   };
 
@@ -389,6 +393,7 @@ export function TradeModal(props: TradeModalProps) {
         payoutUsdc: `${claimedAmt.toFixed(2)} ${clusterConfig.collateralSymbol}`,
         txSig: sig,
       });
+      setConfettiKey((k) => k + 1);
     }
   };
 
@@ -433,11 +438,12 @@ export function TradeModal(props: TradeModalProps) {
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="pp-animate-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md"
     >
-      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-800 bg-[#0b111c] p-5 shadow-2xl">
+      <div className="pp-animate-modal relative max-h-[92vh] w-full max-w-2xl overflow-y-auto overflow-x-hidden rounded-2xl border border-white/[0.1] bg-[#111218] p-5 shadow-2xl">
+        <ConfettiBurst burstKey={confettiKey} />
         {/* Header */}
-        <div className="mb-4 flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
+        <div className="mb-4 flex items-start justify-between gap-3 border-b border-white/[0.08] pb-4">
           <div>
             <div className="mb-1 flex flex-wrap items-center gap-2">
               {market.oracleSpec && (
@@ -491,30 +497,41 @@ export function TradeModal(props: TradeModalProps) {
           </button>
         </div>
 
-        {/* Oracle Context Banner */}
-        {market.oracleSpec && market.spotPrice !== null && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs">
-            <div>
-              <span className="text-slate-400">Live Oracle Consensus: </span>
-              <span className="font-mono font-bold text-white">
-                {formatUsd(market.oracleSpec.asset, market.spotPrice)}
-              </span>
-              <span className="ml-2 text-slate-400">
-                → Currently{" "}
-                <strong
-                  className={
-                    market.impliedWinnerNow === "yes"
-                      ? "text-emerald-400"
-                      : "text-rose-400"
-                  }
-                >
-                  {market.impliedWinnerNow?.toUpperCase()}
-                </strong>
-              </span>
-            </div>
-            {liveFairYesBps !== null && !resolved && (
-              <div className="font-mono text-[11px] text-cyan-300">
-                Digital Option Fair YES: {(liveFairYesBps / 100).toFixed(1)}%
+        {/* Live Price Chart + Oracle Context */}
+        {market.oracleSpec && (
+          <div className="mb-4 space-y-2.5">
+            <LivePriceSparkline
+              asset={market.oracleSpec.asset}
+              strike={market.oracleSpec.strike}
+              spotPrice={market.spotPrice}
+              winningSideNow={market.impliedWinnerNow}
+              height={80}
+            />
+            {market.spotPrice !== null && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2 text-xs">
+                <div>
+                  <span className="text-zinc-400">Live Oracle Consensus: </span>
+                  <span className="font-mono font-bold text-white">
+                    {formatUsd(market.oracleSpec.asset, market.spotPrice)}
+                  </span>
+                  <span className="ml-2 text-zinc-400">
+                    → Currently{" "}
+                    <strong
+                      className={
+                        market.impliedWinnerNow === "yes"
+                          ? "text-emerald-400"
+                          : "text-rose-400"
+                      }
+                    >
+                      {market.impliedWinnerNow?.toUpperCase()}
+                    </strong>
+                  </span>
+                </div>
+                {liveFairYesBps !== null && !resolved && (
+                  <div className="font-mono text-[11px] text-cyan-300">
+                    Digital Option Fair YES: {(liveFairYesBps / 100).toFixed(1)}%
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -628,7 +645,7 @@ export function TradeModal(props: TradeModalProps) {
         )}
 
         {/* Tabs */}
-        <div className="mb-4 flex gap-1 rounded-xl bg-slate-900/90 p-1 ring-1 ring-slate-800">
+        <div className="mb-4 flex gap-1 rounded-xl bg-zinc-900/90 p-1 ring-1 ring-white/[0.08]">
           {(
             [
               { id: "swap", label: isSimple ? "Predict Outcome" : "Trade Outcome", icon: ArrowLeftRight },
@@ -642,10 +659,10 @@ export function TradeModal(props: TradeModalProps) {
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-all ${
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-all active:scale-[0.98] ${
                   tab === item.id
                     ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
-                    : "text-slate-400 hover:text-white"
+                    : "text-zinc-400 hover:text-white"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -664,10 +681,10 @@ export function TradeModal(props: TradeModalProps) {
                   <button
                     type="button"
                     onClick={() => setDirection("usdcToYes")}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold transition-all ${
+                    className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold transition-all active:scale-[0.98] ${
                       direction === "usdcToYes"
-                        ? "bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-950/40"
-                        : "bg-slate-900 text-slate-200 ring-1 ring-slate-700 hover:bg-slate-800"
+                        ? "bg-emerald-500 text-zinc-950 shadow-lg shadow-emerald-950/40"
+                        : "bg-zinc-900 text-zinc-200 ring-1 ring-white/[0.1] hover:bg-zinc-800"
                     }`}
                   >
                     {sideLabels.isBullishYes ? (
@@ -680,10 +697,10 @@ export function TradeModal(props: TradeModalProps) {
                   <button
                     type="button"
                     onClick={() => setDirection("usdcToNo")}
-                    className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold transition-all ${
+                    className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold transition-all active:scale-[0.98] ${
                       direction === "usdcToNo"
                         ? "bg-rose-500 text-white shadow-lg shadow-rose-950/40"
-                        : "bg-slate-900 text-slate-200 ring-1 ring-slate-700 hover:bg-slate-800"
+                        : "bg-zinc-900 text-zinc-200 ring-1 ring-white/[0.1] hover:bg-zinc-800"
                     }`}
                   >
                     {sideLabels.isBullishYes ? (

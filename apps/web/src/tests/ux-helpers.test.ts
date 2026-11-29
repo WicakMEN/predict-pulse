@@ -5,6 +5,7 @@ import type { MarketAccount } from "@pm-amm/sdk";
 import type * as SharedMod from "@predict-pulse/shared";
 import type * as MarketClientMod from "../lib/market-client";
 import type * as UxMod from "../lib/ux-helpers";
+import type * as SparklineMod from "../lib/sparkline-math";
 
 const req = createRequire(import.meta.url);
 const { BN } = req("@anchor-lang/core") as {
@@ -28,6 +29,7 @@ const {
   selectFeaturedMarket,
   setSavedUiMode,
 } = req("../lib/ux-helpers.ts") as typeof UxMod;
+const { buildSparklineGeometry } = req("../lib/sparkline-math.ts") as typeof SparklineMod;
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -228,4 +230,16 @@ test("buildShareToXUrl and UI mode helpers sanitize localhost URLs and persist p
   });
   assert.ok(prodIntent.includes("predictpulse.vercel.app"));
   assert.equal(computeMarketTimeProgressPct(100, 200, 150), 50);
+});
+
+test("buildSparklineGeometry produces finite SVG path bounds across flat and trending series", () => {
+  const flat = buildSparklineGeometry([59000, 59000], 59000, 320, 80);
+  assert.ok(flat.linePath.startsWith("M0,"));
+  assert.ok(flat.areaPath.endsWith("L0,80 Z"));
+  assert.equal(flat.lastX, 320);
+  assert.ok(flat.strikeY > 0 && flat.strikeY < 80);
+  assert.ok(flat.maxVal > flat.minVal);
+
+  const trending = buildSparklineGeometry([68, 70, 72.5, 75], 71, 320, 80);
+  assert.ok(trending.lastY < trending.strikeY, "spot above strike should sit higher (smaller SVG y)");
 });

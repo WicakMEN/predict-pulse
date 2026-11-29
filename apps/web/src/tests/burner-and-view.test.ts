@@ -434,4 +434,18 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     location: { hostname: "localhost" },
   });
   assert.equal(whitespaceResolverCfg.resolverUrl, "");
+
+  // Cluster override cleanly switches devnet env -> mainnet-beta & ignores mismatched devnet RPC
+  const mainnetOverrideCfg = loadWebRuntimeConfig({
+    env: {
+      VITE_SOLANA_CLUSTER: "devnet",
+      VITE_RPC_URL: "https://api.devnet.solana.com",
+    },
+    clusterOverride: "mainnet-beta",
+    location: { hostname: "localhost" },
+  });
+  assert.equal(mainnetOverrideCfg.clusterConfig.cluster, "mainnet-beta");
+  assert.equal(mainnetOverrideCfg.clusterConfig.isMainnet, true);
+  assert.equal(mainnetOverrideCfg.clusterConfig.collateralSymbol, "USDC");
+  assert.equal(mainnetOverrideCfg.clusterConfig.rpcUrl, "https://api.mainnet-beta.solana.com");
 });

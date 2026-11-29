@@ -51,7 +51,7 @@ export function useBurnerWallet(
         setBalances(b);
         setLastFund(fund);
         const bothEmpty = b.sol === 0 && b.usdc === 0;
-        if (fund && !fund.funded && bothEmpty) {
+        if (!clusterConfig.isMainnet && fund && !fund.funded && bothEmpty) {
           setError(fund.reason);
           setStatus("error");
         } else {

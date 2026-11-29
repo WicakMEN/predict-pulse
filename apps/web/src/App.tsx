@@ -33,6 +33,7 @@ import { TractionStatsPanel } from "./components/TractionStatsPanel";
 import { TradeModal } from "./components/TradeModal";
 import { VaultList } from "./components/VaultList";
 import { WalletBar, type WalletMode } from "./components/WalletBar";
+import { WelcomeGuideModal } from "./components/WelcomeGuideModal";
 import { useBurnerWallet } from "./hooks/useBurnerWallet";
 import { fundBurner, getBurnerBalances, type BurnerBalances } from "./lib/burner";
 import {
@@ -143,6 +144,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
   const [activeTab, setActiveTab] = useState<MainTab>("markets");
   const [viewMode, setViewMode] = useState<UiViewMode>(() => getSavedUiMode());
+  const [showGuide, setShowGuide] = useState(false);
   const [onboardingDismissed, setOnboardingHidden] = useState(() =>
     getOnboardingDismissed(),
   );
@@ -472,7 +474,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#06090f] text-slate-100">
+    <div className="pp-canvas-bg min-h-screen text-zinc-100">
       <WalletBar
         clusterConfig={clusterConfig}
         walletMode={effectiveMode}
@@ -491,6 +493,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         onExportBurner={burner.exportKey}
         onImportBurner={burner.importKey}
         onResetBurner={burner.reset}
+        onOpenGuide={() => setShowGuide(true)}
         onNotify={(k, m) => notify(k, m)}
       />
 
@@ -503,7 +506,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       <main className="mx-auto max-w-7xl px-4 py-6">
         {/* Hero / Featured Hot Round */}
         {viewMode === "simple" ? (
-          <section className="mb-5 grid grid-cols-1 gap-4 rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0c1424] via-[#090f1b] to-[#070b12] p-5 lg:grid-cols-12 lg:items-center">
+          <section className="mb-5 grid grid-cols-1 gap-5 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:grid-cols-12 lg:items-center">
             <div className={featuredMarket ? "space-y-3 lg:col-span-6" : "space-y-3 lg:col-span-12"}>
               <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
                 <Flame className="h-3.5 w-3.5" />
@@ -523,20 +526,20 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               </p>
 
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
-                  <div className="text-[10px] uppercase text-slate-500">Live Rounds</div>
+                <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3 py-2">
+                  <div className="text-[10px] uppercase text-zinc-500">Live Rounds</div>
                   <div className="font-mono text-base font-bold text-emerald-300 tabular-nums">
                     {stats.liveCount}
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
-                  <div className="text-[10px] uppercase text-slate-500">Pool TVL</div>
+                <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3 py-2">
+                  <div className="text-[10px] uppercase text-zinc-500">Pool TVL</div>
                   <div className="font-mono text-base font-bold text-white tabular-nums">
                     ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
                   </div>
                 </div>
-                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
-                  <div className="text-[10px] uppercase text-slate-500">Settled</div>
+                <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3 py-2">
+                  <div className="text-[10px] uppercase text-zinc-500">Settled</div>
                   <div className="font-mono text-base font-bold text-amber-300 tabular-nums">
                     {stats.resolvedCount}
                   </div>
@@ -544,9 +547,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 <button
                   type="button"
                   onClick={() => setActiveTab("traction")}
-                  className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-left transition-colors hover:border-cyan-400/40"
+                  className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3 py-2 text-left transition-all hover:border-cyan-400/40 active:scale-[0.98]"
                 >
-                  <div className="text-[10px] uppercase text-slate-500">24h Txs</div>
+                  <div className="text-[10px] uppercase text-zinc-500">24h Txs</div>
                   <div className="font-mono text-base font-bold text-cyan-300 tabular-nums">
                     {activityStats ? activityStats.txsLast24h : "—"}
                   </div>
@@ -561,7 +564,15 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 >
                   + Create Custom Round
                 </button>
-                <span className="text-slate-600">•</span>
+                <span className="text-zinc-600">•</span>
+                <button
+                  type="button"
+                  onClick={() => setShowGuide(true)}
+                  className="text-zinc-300 hover:text-white hover:underline"
+                >
+                  Interactive Tour
+                </button>
+                <span className="text-zinc-600">•</span>
                 <button
                   type="button"
                   onClick={() => setActiveTab("proofs")}
@@ -593,7 +604,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             )}
           </section>
         ) : (
-          <section className="mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0c1424] via-[#090f1b] to-[#070b12] p-5 lg:flex-row lg:items-center">
+          <section className="mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:flex-row lg:items-center">
             <div className="max-w-2xl">
               <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
                 <Flame className="h-3.5 w-3.5" />
@@ -602,33 +613,33 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
                 5–60 Min Crypto Price Markets with Autonomous Multi-Oracle Settlement
               </h1>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+              <p className="mt-1 text-xs leading-relaxed text-zinc-400">
                 Trade micro-duration SOL, BTC, ETH, and JUP outcomes in one tap, seed odds
                 from Black-Scholes Φ(d₂), or crowdfund LP liquidity via Commitment Vaults.
               </p>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-                <div className="text-[10px] uppercase text-slate-500">Live Pulses</div>
+              <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-zinc-500">Live Pulses</div>
                 <div className="font-mono text-lg font-bold text-emerald-300 tabular-nums">
                   {stats.liveCount}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-                <div className="text-[10px] uppercase text-slate-500">Crowd Vaults</div>
+              <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-zinc-500">Crowd Vaults</div>
                 <div className="font-mono text-lg font-bold text-cyan-300 tabular-nums">
                   {stats.vaultCount}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-                <div className="text-[10px] uppercase text-slate-500">Pool TVL</div>
+              <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-zinc-500">Pool TVL</div>
                 <div className="font-mono text-lg font-bold text-white tabular-nums">
                   ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
                 </div>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-                <div className="text-[10px] uppercase text-slate-500">Auto-Resolved</div>
+              <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-zinc-500">Auto-Resolved</div>
                 <div className="font-mono text-lg font-bold text-amber-300 tabular-nums">
                   {stats.resolvedCount}
                 </div>
@@ -639,30 +650,32 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
         {/* 3-Step Friendly Onboarding Strip (Simple Mode) */}
         {viewMode === "simple" && !onboardingDismissed && (
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-[#0b111c]/80 px-4 py-2.5 text-xs">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#111218]/80 px-4 py-2.5 text-xs">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-              <span className="inline-flex items-center gap-1.5 text-slate-200">
+              <span className="inline-flex items-center gap-1.5 text-zinc-200">
                 <CheckCircle2
                   className={`h-3.5 w-3.5 ${
                     (activeBalances?.usdc ?? 0) > 0
                       ? "text-emerald-400"
-                      : "text-slate-500"
+                      : "text-zinc-500"
                   }`}
                 />
                 <span>
                   <strong className="text-white">1.</strong>{" "}
                   {(activeBalances?.usdc ?? 0) > 0
                     ? `${activeBalances?.usdc.toFixed(0)} ${clusterConfig.collateralSymbol} Ready`
-                    : "Free Demo Balance Ready"}
+                    : clusterConfig.isMainnet
+                      ? "Connect Phantom / Solflare (Real USDC)"
+                      : "Free Demo Balance Ready"}
                 </span>
               </span>
-              <span className="inline-flex items-center gap-1.5 text-slate-200">
+              <span className="inline-flex items-center gap-1.5 text-zinc-200">
                 <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
                 <span>
                   <strong className="text-white">2.</strong> Pick YES / NO in 1 Tap
                 </span>
               </span>
-              <span className="inline-flex items-center gap-1.5 text-slate-200">
+              <span className="inline-flex items-center gap-1.5 text-zinc-200">
                 <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
                 <span>
                   <strong className="text-white">3.</strong> Multi-Oracle Auto-Settles &amp;
@@ -670,20 +683,29 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 </span>
               </span>
             </div>
-            <button
-              type="button"
-              onClick={handleDismissOnboarding}
-              className="rounded-md p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
-              title="Dismiss quick-start guide"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowGuide(true)}
+                className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 transition-transform hover:bg-emerald-500/20 active:scale-95"
+              >
+                20s Interactive Tour →
+              </button>
+              <button
+                type="button"
+                onClick={handleDismissOnboarding}
+                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                title="Dismiss quick-start guide"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
         {/* Primary Navigation Tabs + Simple/Pro Toggle */}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-900/90 p-1 ring-1 ring-slate-800">
+          <div className="flex flex-wrap gap-1.5 rounded-xl bg-zinc-900/90 p-1 ring-1 ring-white/[0.08]">
             {(
               [
                 { id: "markets", label: "Pulse Markets", icon: Activity },
@@ -699,16 +721,16 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all active:scale-[0.98] ${
                     activeTab === t.id
                       ? "bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 text-white ring-1 ring-emerald-400/40"
-                      : "text-slate-400 hover:text-slate-200"
+                      : "text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 text-emerald-400" />
                   {t.label}
                   {t.id === "vaults" && vaults.length > 0 && (
-                    <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 tabular-nums">
+                    <span className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 tabular-nums">
                       {vaults.length}
                     </span>
                   )}
@@ -719,14 +741,14 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
           <div className="flex flex-wrap items-center gap-2">
             {/* Simple vs Pro View Toggle */}
-            <div className="flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-slate-800">
+            <div className="flex rounded-lg bg-zinc-900/90 p-0.5 ring-1 ring-white/[0.08]">
               <button
                 type="button"
                 onClick={() => handleChangeViewMode("simple")}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
                   viewMode === "simple"
                     ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
-                    : "text-slate-400 hover:text-slate-200"
+                    : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 <Sparkles className="h-3 w-3" /> Simple
@@ -737,14 +759,14 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
                   viewMode === "pro"
                     ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/30"
-                    : "text-slate-400 hover:text-slate-200"
+                    : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 <Microscope className="h-3 w-3" /> Pro Quant
               </button>
             </div>
 
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] text-slate-300">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-zinc-900/80 px-2.5 py-1.5 text-[11px] text-zinc-300">
               <input
                 type="checkbox"
                 checked={includeAllDevnet}
@@ -757,7 +779,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               type="button"
               onClick={() => void refreshData(true)}
               disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-zinc-800 hover:text-white active:scale-[0.98] disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
               {refreshing ? "Syncing..." : "Refresh"}
@@ -766,9 +788,15 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         </div>
 
         {dataError && (
-          <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
             <span>
               <strong>RPC / Data Sync Warning:</strong> {dataError}
+              {clusterConfig.isMainnet && /403|Forbidden|429|rate/i.test(dataError) && (
+                <span className="ml-1.5 text-amber-200">
+                  Mainnet public RPC rate-limited/403 — click the cluster badge in the top bar
+                  to paste your OrbitFlare or Helius RPC key.
+                </span>
+              )}
             </span>
             <button
               type="button"
@@ -782,7 +810,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
         {/* MARKETS VIEW */}
         {activeTab === "markets" && (
-          <div>
+          <div key="markets" className="pp-animate-panel">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
                 {(
@@ -797,14 +825,14 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                     key={s.id}
                     type="button"
                     onClick={() => setStatusFilter(s.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all active:scale-[0.98] ${
                       statusFilter === s.id
                         ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
-                        : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
+                        : "bg-zinc-900/75 text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
                     <span>{s.label}</span>
-                    <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                    <span className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
                       {s.count}
                     </span>
                   </button>
@@ -826,17 +854,17 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 {[1, 2, 3].map((i) => (
                   <div
                     key={i}
-                    className="h-56 animate-pulse rounded-2xl border border-slate-800 bg-slate-900/50"
+                    className="h-56 animate-pulse rounded-2xl border border-white/[0.07] bg-zinc-900/50"
                   />
                 ))}
               </div>
             ) : filteredMarkets.length === 0 ? (
-              <div className="rounded-2xl border border-slate-800 bg-[#0b111c] p-10 text-center">
+              <div className="rounded-2xl border border-white/[0.08] bg-[#111218] p-10 text-center">
                 <Activity className="mx-auto mb-3 h-8 w-8 text-emerald-400/70" />
                 <h3 className="text-base font-semibold text-white">
                   No markets match this filter
                 </h3>
-                <p className="mx-auto mt-1 max-w-md text-xs text-slate-400">
+                <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
                   Launch a 5m–60m crypto Pulse Market in one click or enable{" "}
                   <em>Include All {clusterConfig.cluster} Markets</em> to browse every
                   on-chain pool.
@@ -845,7 +873,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   <button
                     type="button"
                     onClick={() => setActiveTab("launch")}
-                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                    className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 transition-transform hover:bg-emerald-400 active:scale-[0.98]"
                   >
                     Open Launch Studio
                   </button>
@@ -853,7 +881,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                     <button
                       type="button"
                       onClick={() => setIncludeAllDevnet(true)}
-                      className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                      className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
                     >
                       Browse All {clusterConfig.cluster} Markets
                     </button>
@@ -882,7 +910,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                       onClick={() =>
                         setVisibleMarketCount((prev) => prev + MARKET_PAGE_SIZE)
                       }
-                      className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                      className="rounded-xl border border-zinc-700 bg-zinc-900 px-5 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800 active:scale-[0.98]"
                     >
                       Show More Markets ({visibleMarkets.length} of{" "}
                       {filteredMarkets.length})
@@ -896,69 +924,77 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
         {/* VAULTS VIEW */}
         {activeTab === "vaults" && (
-          <VaultList
-            vaults={vaults}
-            client={activeClient}
-            readClient={readClient}
-            activePubkey={activePubkey}
-            collateralBalance={activeBalances?.usdc ?? null}
-            includeAllDevnet={includeAllDevnet}
-            clusterConfig={clusterConfig}
-            nowSecs={nowSecs}
-            onRefreshAll={async () => {
-              await Promise.all([refreshData(true), refreshBalances()]);
-            }}
-            onOpenMarketByPda={handleOpenMarketByPda}
-            onOpenLaunchVault={() => {
-              setLaunchInitialMode("vault");
-              setActiveTab("launch");
-            }}
-            onToggleIncludeAll={() => setIncludeAllDevnet(true)}
-            onNotify={notify}
-          />
+          <div key="vaults" className="pp-animate-panel">
+            <VaultList
+              vaults={vaults}
+              client={activeClient}
+              readClient={readClient}
+              activePubkey={activePubkey}
+              collateralBalance={activeBalances?.usdc ?? null}
+              includeAllDevnet={includeAllDevnet}
+              clusterConfig={clusterConfig}
+              nowSecs={nowSecs}
+              onRefreshAll={async () => {
+                await Promise.all([refreshData(true), refreshBalances()]);
+              }}
+              onOpenMarketByPda={handleOpenMarketByPda}
+              onOpenLaunchVault={() => {
+                setLaunchInitialMode("vault");
+                setActiveTab("launch");
+              }}
+              onToggleIncludeAll={() => setIncludeAllDevnet(true)}
+              onNotify={notify}
+            />
+          </div>
         )}
 
         {/* LAUNCH STUDIO */}
         {activeTab === "launch" && (
-          <LaunchStudio
-            prices={prices}
-            client={activeClient}
-            collateralBalance={activeBalances?.usdc ?? null}
-            solBalance={activeBalances?.sol ?? null}
-            initialMode={launchInitialMode}
-            clusterConfig={clusterConfig}
-            resolverUrl={resolverUrl}
-            viaResolver={viaResolver}
-            resolverHealth={resolverHealth}
-            onCreated={async (targetTab) => {
-              await Promise.all([refreshData(true), refreshBalances()]);
-              setActiveTab(targetTab);
-            }}
-            onNotify={notify}
-          />
+          <div key="launch" className="pp-animate-panel">
+            <LaunchStudio
+              prices={prices}
+              client={activeClient}
+              collateralBalance={activeBalances?.usdc ?? null}
+              solBalance={activeBalances?.sol ?? null}
+              initialMode={launchInitialMode}
+              clusterConfig={clusterConfig}
+              resolverUrl={resolverUrl}
+              viaResolver={viaResolver}
+              resolverHealth={resolverHealth}
+              onCreated={async (targetTab) => {
+                await Promise.all([refreshData(true), refreshBalances()]);
+                setActiveTab(targetTab);
+              }}
+              onNotify={notify}
+            />
+          </div>
         )}
 
         {/* TRACTION & LEADERS */}
         {activeTab === "traction" && (
-          <TractionStatsPanel
-            markets={markets}
-            vaults={vaults}
-            resolutions={resolutions}
-            activityStats={activityStats}
-            clusterConfig={clusterConfig}
-            nowSecs={nowSecs}
-            onSelectMarket={(mkt) => openTradeModal(mkt)}
-          />
+          <div key="traction" className="pp-animate-panel">
+            <TractionStatsPanel
+              markets={markets}
+              vaults={vaults}
+              resolutions={resolutions}
+              activityStats={activityStats}
+              clusterConfig={clusterConfig}
+              nowSecs={nowSecs}
+              onSelectMarket={(mkt) => openTradeModal(mkt)}
+            />
+          </div>
         )}
 
         {/* PROOFS & MATH */}
         {activeTab === "proofs" && (
-          <ProofsAndMathView
-            resolutions={resolutions}
-            markets={markets}
-            clusterConfig={clusterConfig}
-            onOpenMarketByPda={handleOpenMarketByPda}
-          />
+          <div key="proofs" className="pp-animate-panel">
+            <ProofsAndMathView
+              resolutions={resolutions}
+              markets={markets}
+              clusterConfig={clusterConfig}
+              onOpenMarketByPda={handleOpenMarketByPda}
+            />
+          </div>
         )}
       </main>
 
@@ -991,18 +1027,26 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         />
       )}
 
+      {/* Interactive 3-Step Walkthrough & Network Guide Modal */}
+      <WelcomeGuideModal
+        open={showGuide}
+        clusterConfig={clusterConfig}
+        onClose={() => setShowGuide(false)}
+        onSelectModeAndGo={(tab) => setActiveTab(tab)}
+      />
+
       {/* Toast Stack */}
       {toasts.length > 0 && (
         <div className="fixed bottom-4 right-4 z-50 flex max-w-sm flex-col gap-2">
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md ${
+              className={`pp-animate-panel flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs shadow-2xl backdrop-blur-md ${
                 t.kind === "success"
                   ? "border-emerald-500/40 bg-emerald-950/90 text-emerald-100"
                   : t.kind === "error"
                     ? "border-rose-500/40 bg-rose-950/90 text-rose-100"
-                    : "border-cyan-500/40 bg-slate-900/95 text-cyan-100"
+                    : "border-cyan-500/40 bg-zinc-900/95 text-cyan-100"
               }`}
             >
               <div>
@@ -1023,7 +1067,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 onClick={() =>
                   setToasts((prev) => prev.filter((item) => item.id !== t.id))
                 }
-                className="text-slate-400 hover:text-white"
+                className="text-zinc-400 hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

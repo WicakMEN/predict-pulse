@@ -16,6 +16,8 @@ import {
   getOutcomeDirectionLabels,
   type UiViewMode,
 } from "../lib/ux-helpers";
+import { ConfettiBurst } from "./ConfettiBurst";
+import { LivePriceSparkline } from "./LivePriceSparkline";
 import { formatUsd } from "./OracleTickerStrip";
 
 interface FeaturedRoundCardProps {
@@ -55,6 +57,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
 
   const [betAmountStr, setBetAmountStr] = useState("5");
   const [busyDir, setBusyDir] = useState<"usdcToYes" | "usdcToNo" | null>(null);
+  const [confettiKey, setConfettiKey] = useState(0);
   const [lastCall, setLastCall] = useState<{
     marketPda: string;
     question: string;
@@ -133,6 +136,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
         multiplier: `${(quote.out / 1_000_000 / betNum).toFixed(2)}x`,
         txSig: sig,
       });
+      setConfettiKey((k) => k + 1);
       onNotify("success", `${sideLabel} placed on ${spec?.asset ?? "market"}!`, sig);
       await onSuccess();
     } catch (err) {
@@ -157,7 +161,8 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
       : null;
 
   return (
-    <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0e1a29] via-[#0a1320] to-[#080d16] p-4 shadow-xl shadow-emerald-950/20">
+    <div className="relative overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14161f] p-4 shadow-2xl">
+      <ConfettiBurst burstKey={confettiKey} />
       {/* Header strip */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -220,13 +225,26 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
         )}
       </div>
 
+      {/* Live Spot vs Target Chart */}
+      {spec && (
+        <div className="mt-2.5">
+          <LivePriceSparkline
+            asset={spec.asset}
+            strike={spec.strike}
+            spotPrice={market.spotPrice}
+            winningSideNow={market.impliedWinnerNow}
+            height={70}
+          />
+        </div>
+      )}
+
       {/* Time progress bar */}
-      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-slate-800">
+      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-zinc-800">
         <div
           className={`h-full transition-all duration-500 ${
             secondsLeft <= 120
-              ? "bg-gradient-to-r from-amber-400 to-rose-400"
-              : "bg-gradient-to-r from-emerald-400 to-cyan-400"
+              ? "bg-amber-400"
+              : "bg-emerald-400"
           }`}
           style={{ width: `${Math.max(4, 100 - progressPct)}%` }}
         />
@@ -234,7 +252,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
 
       {/* Stake presets */}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-slate-400">
+        <span className="text-[11px] font-medium text-zinc-400">
           Quick Stake ({clusterConfig.collateralSymbol})
         </span>
         <div className="flex gap-1.5">
@@ -243,10 +261,10 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
               key={amt}
               type="button"
               onClick={() => setBetAmountStr(amt)}
-              className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-all ${
+              className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-all active:scale-[0.96] ${
                 betAmountStr === amt
                   ? "bg-emerald-500 text-slate-950 shadow-sm"
-                  : "bg-slate-900 text-slate-300 ring-1 ring-slate-700 hover:bg-slate-800"
+                  : "bg-zinc-900 text-zinc-300 ring-1 ring-white/[0.1] hover:bg-zinc-800"
               }`}
             >
               ${amt}
@@ -261,7 +279,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
           type="button"
           disabled={busyDir !== null}
           onClick={() => void handleQuickAction("usdcToYes")}
-          className="flex items-center justify-between rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 text-left transition-all hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-50"
+          className="flex items-center justify-between rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2.5 text-left transition-all hover:bg-emerald-500 hover:text-slate-950 active:scale-[0.98] disabled:opacity-50"
         >
           <div>
             <div className="flex items-center gap-1 text-xs font-bold">
