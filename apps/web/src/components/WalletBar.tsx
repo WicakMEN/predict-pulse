@@ -147,7 +147,7 @@ export function WalletBar(props: WalletBarProps) {
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#070b12]/90 backdrop-blur-xl">
+      <header className="border-b border-slate-800/80 bg-[#070b12]/90 backdrop-blur-xl md:sticky md:top-0 md:z-30">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           {/* Brand + Cluster Status */}
           <div className="flex items-center gap-3">
@@ -160,13 +160,14 @@ export function WalletBar(props: WalletBarProps) {
                   PredictPulse
                 </span>
                 <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wider ${
                     clusterConfig.isMainnet
                       ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30"
                       : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30"
                   }`}
                 >
-                  {clusterConfig.cluster} • {clusterConfig.collateralSymbol}
+                  <span className="uppercase">{clusterConfig.cluster}</span> •{" "}
+                  {clusterConfig.collateralSymbol}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
@@ -373,44 +374,44 @@ export function WalletBar(props: WalletBarProps) {
             )}
           </div>
         </div>
+      </header>
 
-        {/* Helpful Devnet SOL Reserve Alert if faucet skipped SOL */}
-        {needsDevnetSol && (
-          <div className="border-t border-amber-500/20 bg-amber-500/10 px-4 py-1.5">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
-              <span>
-                <strong>Devnet SOL needed for tx fees:</strong>{" "}
-                {lastFund && lastFund.funded && lastFund.solSkipped
-                  ? `pm-AMM faucet dripped ${lastFund.usdc} mUSDC (${lastFund.solSkipped === "reserve" ? "SOL faucet reserve empty" : `${lastFund.solSkipped} SOL skipped`}). `
-                  : "Current SOL balance is 0. "}
-                Send ~0.05 devnet SOL to{" "}
-                <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px]">
-                  {activePubkey}
-                </code>{" "}
-                or switch to Extension wallet.
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-2 py-0.5 font-medium text-amber-100 hover:bg-amber-400/30"
-                >
-                  {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{" "}
-                  {copied ? "Copied!" : "Copy Address"}
-                </button>
-                <a
-                  href="https://faucet.solana.com"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-2 py-0.5 font-medium text-amber-100 hover:bg-amber-400/30"
-                >
-                  faucet.solana.com <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
+      {/* Helpful Devnet SOL Reserve Alert (non-sticky so mobile scroll stays roomy) */}
+      {needsDevnetSol && (
+        <div className="border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+            <span>
+              <strong>Devnet SOL needed for tx fees:</strong>{" "}
+              {lastFund && lastFund.funded && lastFund.solSkipped
+                ? `pm-AMM faucet dripped ${lastFund.usdc} mUSDC (${lastFund.solSkipped === "reserve" ? "SOL faucet reserve empty" : `${lastFund.solSkipped} SOL skipped`}). `
+                : "Current SOL balance is 0. "}
+              Send ~0.05 devnet SOL to{" "}
+              <code className="break-all rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px]">
+                {activePubkey}
+              </code>{" "}
+              or switch to Extension wallet.
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-2 py-0.5 font-medium text-amber-100 hover:bg-amber-400/30"
+              >
+                {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{" "}
+                {copied ? "Copied!" : "Copy Address"}
+              </button>
+              <a
+                href="https://faucet.solana.com"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-2 py-0.5 font-medium text-amber-100 hover:bg-amber-400/30"
+              >
+                faucet.solana.com <ExternalLink className="h-3 w-3" />
+              </a>
             </div>
           </div>
-        )}
-      </header>
+        </div>
+      )}
 
       {/* Burner Key Modal */}
       {showKeyModal && (

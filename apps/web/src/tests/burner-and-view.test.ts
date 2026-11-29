@@ -10,7 +10,7 @@ import type * as SharedMod from "@predict-pulse/shared";
 const req = createRequire(import.meta.url);
 const { BN } = req("@anchor-lang/core") as { BN: new (val: string | number) => MarketAccount["marketId"] };
 const { Connection, Keypair, PublicKey } = req("@solana/web3.js") as typeof import("@solana/web3.js");
-const { resolveClusterConfig } = req("@predict-pulse/shared") as typeof SharedMod;
+const { DEVNET_USDC_MINT_STR, resolveClusterConfig } = req("@predict-pulse/shared") as typeof SharedMod;
 const {
   exportBurner,
   importBurner,
@@ -20,6 +20,7 @@ const {
 const { loadWebRuntimeConfig, isValidHttpUrl, setSavedRpcOverride, getSavedRpcOverride } = req("../lib/env.ts") as typeof EnvMod;
 const {
   buildMarketViewFromAccount,
+  clearDirectClientCaches,
   fetchDirectChainBundle,
   formatMicroFloor,
   formatOnChainError,
@@ -238,7 +239,16 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
   const toQ64 = (val: number) =>
     new BN(((BigInt(Math.round(val * 1_000_000)) * (1n << 48n)) / 1_000_000n).toString());
 
-  const makeAccount = (name: string, endTs: number, resolved = false): MarketAccount => {
+  const devnetMint = new PublicKey(DEVNET_USDC_MINT_STR);
+  const foreignMint = Keypair.generate().publicKey;
+
+  const makeAccount = (
+    name: string,
+    endTs: number,
+    resolved = false,
+    collateralMint = devnetMint,
+    group = PublicKey.default,
+  ): MarketAccount => {
     const lZero = 500_000;
     const lEff = lZero * Math.sqrt(Math.max(endTs - now, 1));
     const reserve = lEff * (1 / Math.sqrt(2 * Math.PI));
@@ -249,7 +259,7 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     return {
       authority: PublicKey.default,
       marketId: new BN(1),
-      collateralMint: PublicKey.default,
+      collateralMint,
       yesMint: PublicKey.default,
       noMint: PublicKey.default,
       vault: PublicKey.default,
@@ -269,7 +279,7 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
       bump: 255,
       name: nameBytes,
       initialPriceBps: 5000,
-      group: PublicKey.default,
+      group,
       unclaimedExcessYes: new BN(0),
       unclaimedExcessNo: new BN(0),
     };
@@ -298,7 +308,11 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     },
     {
       publicKey: Keypair.generate().publicKey,
-      account: makeAccount("SOL>=65.00 old resolved", now - 600, true),
+      account: makeAccount("SOL>=65.00 settled oracle", now - 600, true),
+    },
+    {
+      publicKey: Keypair.generate().publicKey,
+      account: makeAccount("ETH>=1900.00 foreign mint", now + 1800, false, foreignMint),
     },
     {
       publicKey: Keypair.generate().publicKey,
@@ -311,36 +325,43 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     fetchAllVaults: async () => [],
   } as unknown as PmAmmClient;
 
+  clearDirectClientCaches();
   const clusterCfg = resolveClusterConfig();
   const oracleBundle = await fetchDirectChainBundle(mockReadClient, null, clusterCfg, false);
   const oracleNames = oracleBundle.markets.map((m) => m.name);
 
-  assert.equal(oracleNames.length, 4);
+  assert.equal(oracleNames.length, 5);
   assert.ok(oracleNames.some((n) => n.startsWith("PULSE SOL")));
   assert.ok(oracleNames.some((n) => n.startsWith("PULSE BTC")));
   assert.ok(oracleNames.some((n) => n.startsWith("PULSE ETH")));
   assert.ok(oracleNames.includes("SOL>=70.00 by 2026-12-04"));
+  assert.ok(oracleNames.includes("SOL>=65.00 settled oracle"));
   assert.ok(!oracleNames.includes("SOL>=65.00 abandoned expired"));
-  assert.ok(!oracleNames.includes("SOL>=65.00 old resolved"));
+  assert.ok(!oracleNames.includes("ETH>=1900.00 foreign mint"));
   assert.ok(!oracleNames.includes("Grizzlies vs. Hornets"));
 
   const allBundle = await fetchDirectChainBundle(mockReadClient, null, clusterCfg, true);
-  assert.equal(allBundle.markets.length, 7);
+  assert.equal(allBundle.markets.length, 8);
 
   // Verify resolver-owned non-oracle markets align with PulseKeeper.listMarkets(includeOracle)
   const resolverOwnedView = buildMarketViewFromAccount(
     Keypair.generate().publicKey,
-    makeAccount("Custom Resolver Market", now - 300, false),
+    makeAccount("Custom Resolver Market", now - 300, false, devnetMint, Keypair.generate().publicKey),
     null,
     clusterCfg,
     PublicKey.default.toBase58(),
   );
   assert.equal(resolverOwnedView.isResolverAuthority, true);
+  assert.equal(resolverOwnedView.isGroupLeg, true);
   assert.equal(shouldIncludeDirectMarket(resolverOwnedView, false), true);
 
-  // Verify vault filtering parity (oracle vaults + optional resolver-owned vaults)
+  // Verify vault filtering parity (oracle vaults + optional resolver-owned vaults + mint check)
   const resolverAuthority = Keypair.generate().publicKey;
-  const makeVaultAccount = (name: string, authority = PublicKey.default): CommitmentVaultAccount => {
+  const makeVaultAccount = (
+    name: string,
+    authority = PublicKey.default,
+    collateralMint = devnetMint,
+  ): CommitmentVaultAccount => {
     const nameBytes = new Array<number>(64).fill(0);
     new TextEncoder().encode(name).forEach((b, i) => {
       if (i < 64) nameBytes[i] = b;
@@ -348,7 +369,7 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     return {
       authority,
       vaultId: new BN(1),
-      collateralMint: PublicKey.default,
+      collateralMint,
       name: nameBytes,
       commitEndTs: new BN(now + 120),
       marketEndTs: new BN(now + 1020),
@@ -375,6 +396,10 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     },
     {
       publicKey: Keypair.generate().publicKey,
+      account: makeVaultAccount("SOL above $100 foreign mint", PublicKey.default, foreignMint),
+    },
+    {
+      publicKey: Keypair.generate().publicKey,
       account: makeVaultAccount("Random Unrelated Vault"),
     },
   ];
@@ -383,6 +408,7 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     fetchAllVaults: async () => mockVaults,
   } as unknown as PmAmmClient;
 
+  clearDirectClientCaches();
   const directOracleVaults = await fetchDirectChainBundle(vaultClient, null, clusterCfg, false);
   assert.equal(directOracleVaults.vaults.length, 1);
   assert.ok(directOracleVaults.vaults[0].name.startsWith("PULSE SOL"));
@@ -393,13 +419,14 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
     clusterCfg,
     false,
     resolverAuthority.toBase58(),
+    true,
   );
   assert.equal(withResolverVaults.vaults.length, 2);
   assert.ok(withResolverVaults.vaults.some((v) => v.name === "Community Non-Oracle Vault"));
   assert.equal(shouldIncludeDirectVault(withResolverVaults.vaults[0], false), true);
 
   const allVaults = await fetchDirectChainBundle(vaultClient, null, clusterCfg, true);
-  assert.equal(allVaults.vaults.length, 3);
+  assert.equal(allVaults.vaults.length, 4);
 
   // Whitespace VITE_RESOLVER_URL collapses cleanly to empty string (Direct RPC Mode)
   const whitespaceResolverCfg = loadWebRuntimeConfig({

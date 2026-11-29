@@ -148,23 +148,39 @@ export function VaultList(props: VaultListProps) {
     );
   }
 
-  return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      {vaults.map((v) => {
-        const commitAmountStr = commitAmounts[v.vaultPda] ?? "5";
-        const commitAmount = Number(commitAmountStr);
-        const pos = positions[v.vaultPda] ?? null;
-        const liveTiming = deriveVaultTiming(v.state, nowSecs);
-        const commitLeft = liveTiming.commitSecondsLeft;
-        const marketLeft = liveTiming.marketSecondsLeft;
-        const yesCommitPct = v.state.impliedPriceBps / 100;
-        const spec = v.oracleSpec;
+  const expectedCollateralMint = clusterConfig.collateralMint.toBase58();
 
-        return (
-          <div
-            key={v.vaultPda}
-            className="flex flex-col justify-between rounded-2xl border border-slate-800/90 bg-[#0b111c] p-5"
-          >
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-4 py-2.5 text-xs text-slate-300">
+        <strong className="text-cyan-300">How Crowd Vaults work:</strong> Commit{" "}
+        {clusterConfig.collateralSymbol} to YES or NO before a market launches. Once the
+        funding goal is hit, anyone launches the pool and committers automatically receive
+        pm-AMM LP shares (or 100% refund if underfunded).
+      </div>
+      {!client && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+          Wallet not connected — connect an Extension wallet or switch to 1-Tap Burner in
+          the header to commit, launch, or claim Commitment Vault positions.
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {vaults.map((v) => {
+          const commitAmountStr = commitAmounts[v.vaultPda] ?? "5";
+          const commitAmount = Number(commitAmountStr);
+          const pos = positions[v.vaultPda] ?? null;
+          const liveTiming = deriveVaultTiming(v.state, nowSecs);
+          const commitLeft = liveTiming.commitSecondsLeft;
+          const marketLeft = liveTiming.marketSecondsLeft;
+          const yesCommitPct = v.state.impliedPriceBps / 100;
+          const spec = v.oracleSpec;
+          const collateralMismatch = v.collateralMint !== expectedCollateralMint;
+
+          return (
+            <div
+              key={v.vaultPda}
+              className="flex flex-col justify-between rounded-2xl border border-slate-800/90 bg-[#0b111c] p-5"
+            >
             <div>
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -183,6 +199,11 @@ export function VaultList(props: VaultListProps) {
                   >
                     {liveTiming.phase.replace(/_/g, " ")}
                   </span>
+                  {collateralMismatch && (
+                    <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-300">
+                      Other Mint
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
                   <Clock className="h-3.5 w-3.5 text-cyan-400" />
@@ -269,6 +290,7 @@ export function VaultList(props: VaultListProps) {
                       disabled={
                         busyKey === v.vaultPda ||
                         !client ||
+                        collateralMismatch ||
                         !Number.isFinite(commitAmount) ||
                         commitAmount < 1 ||
                         (collateralBalance !== null && commitAmount > collateralBalance)
@@ -291,6 +313,7 @@ export function VaultList(props: VaultListProps) {
                       disabled={
                         busyKey === v.vaultPda ||
                         !client ||
+                        collateralMismatch ||
                         !Number.isFinite(commitAmount) ||
                         commitAmount < 1 ||
                         (collateralBalance !== null && commitAmount > collateralBalance)
@@ -323,7 +346,7 @@ export function VaultList(props: VaultListProps) {
               {liveTiming.canLaunch && (
                 <button
                   type="button"
-                  disabled={busyKey === v.vaultPda}
+                  disabled={busyKey === v.vaultPda || !client || collateralMismatch}
                   onClick={() =>
                     execAction(v.vaultPda, "Launch Vault Market", async () => {
                       const res = await client!.send.launchVaultMarket(
@@ -344,7 +367,7 @@ export function VaultList(props: VaultListProps) {
                   {pos && pos.totalUsdc > 0 && !pos.claimed && (
                     <button
                       type="button"
-                      disabled={busyKey === v.vaultPda}
+                      disabled={busyKey === v.vaultPda || !client}
                       onClick={() =>
                         execAction(v.vaultPda, "Claim Committer LP Position", () =>
                           client!.send.claimCommitter(
@@ -371,13 +394,13 @@ export function VaultList(props: VaultListProps) {
               {liveTiming.canRefund && pos && pos.totalUsdc > 0 && !pos.claimed && (
                 <button
                   type="button"
-                  disabled={busyKey === v.vaultPda}
+                  disabled={busyKey === v.vaultPda || !client || collateralMismatch}
                   onClick={() =>
                     execAction(v.vaultPda, "Refund Vault Commit", () =>
                       client!.send.refundCommit(new PublicKey(v.vaultPda)),
                     )
                   }
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   Refund 1:1 Commit ({pos.totalUsdc.toFixed(2)} {clusterConfig.collateralSymbol})
@@ -396,8 +419,9 @@ export function VaultList(props: VaultListProps) {
               </div>
             </div>
           </div>
-        );
-      })}
+          );
+        })}
+      </div>
     </div>
   );
 }

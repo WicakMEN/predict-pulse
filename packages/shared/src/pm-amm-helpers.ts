@@ -5,7 +5,15 @@
  * Adapted cleanly from https://predict-pm-amm.dev/helpers/pm-amm-helpers.ts
  */
 import type { PublicKey } from "@solana/web3.js";
-import { capitalPhi, i80f48ToNumber, phi, type MarketAccount, type PmAmmClient, type SwapDirection } from "@pm-amm/sdk";
+import {
+  capitalPhi,
+  i80f48ToNumber,
+  lpPositionPnl,
+  phi,
+  type MarketAccount,
+  type PmAmmClient,
+  type SwapDirection,
+} from "@pm-amm/sdk";
 
 const FEE_BPS = 200; // 2% on the USDC leg; YES<->NO is free
 const Z_CLAMP = 5.9; // the program clamps the sell-side z to ±5.9
@@ -111,6 +119,29 @@ export interface SwapQuote {
 }
 
 /**
+ * Exact quote for a pre-computed `MarketState` (`x`, `y`, `lEff` in 6-dp raw units).
+ * `amountIn` is in raw 6-dp micro-units (`5_000_000` = 5 mUSDC or 5 tokens).
+ */
+export function quoteSwapFromState(
+  s: MarketState,
+  direction: SwapDirection,
+  amountIn: number,
+): SwapQuote {
+  if (!Number.isFinite(amountIn) || amountIn <= 0) {
+    return { out: 0, fee: 0, avgPrice: 0 };
+  }
+  if (s.resolved || s.expired) throw new Error("market is resolved or expired: no swaps");
+  if (s.lEff <= 0) throw new Error("market has zero effective liquidity");
+  const usdcIn = direction === "usdcToYes" || direction === "usdcToNo";
+  const usdcOut = direction === "yesToUsdc" || direction === "noToUsdc";
+  const feeIn = usdcIn ? Math.floor((amountIn * FEE_BPS) / 10_000) : 0;
+  const gross = Math.max(Math.floor(curveOut(s, direction, amountIn - feeIn)), 0);
+  const feeOut = usdcOut ? Math.floor((gross * FEE_BPS) / 10_000) : 0;
+  const out = gross - feeOut;
+  return { out, fee: feeIn + feeOut, avgPrice: amountIn > 0 ? out / amountIn : 0 };
+}
+
+/**
  * Exact quote for `client.send.swap(market, direction, amountIn, minOutput)`.
  * `amountIn` in raw 6-dp units (5_000_000 = 5 mUSDC or 5 tokens).
  */
@@ -123,16 +154,7 @@ export function quoteSwap(
   if (!Number.isFinite(amountIn) || amountIn <= 0) {
     return { out: 0, fee: 0, avgPrice: 0 };
   }
-  const s = marketState(m, now);
-  if (s.resolved || s.expired) throw new Error("market is resolved or expired: no swaps");
-  if (s.lEff <= 0) throw new Error("market has zero effective liquidity");
-  const usdcIn = direction === "usdcToYes" || direction === "usdcToNo";
-  const usdcOut = direction === "yesToUsdc" || direction === "noToUsdc";
-  const feeIn = usdcIn ? Math.floor((amountIn * FEE_BPS) / 10_000) : 0;
-  const gross = Math.max(Math.floor(curveOut(s, direction, amountIn - feeIn)), 0);
-  const feeOut = usdcOut ? Math.floor((gross * FEE_BPS) / 10_000) : 0;
-  const out = gross - feeOut;
-  return { out, fee: feeIn + feeOut, avgPrice: amountIn > 0 ? out / amountIn : 0 };
+  return quoteSwapFromState(marketState(m, now), direction, amountIn);
 }
 
 /** `minOutput` for a swap with `slippageBps` tolerance (default 1%). */
@@ -178,4 +200,169 @@ export async function fetchMarkets(
     results.push(...batch);
   }
   return results;
+}
+
+export interface LpValueSummaryInput {
+  lpSharesNum: number;
+  totalLpSharesNum: number;
+  depositedUsdc: number;
+  price: number;
+  lEff: number;
+  cumYesPerShare: number;
+  cumNoPerShare: number;
+  yesCheckpoint: number;
+  noCheckpoint: number;
+  excessYesUsdc: number;
+  excessNoUsdc: number;
+  walletYesRaw: number;
+  walletNoRaw: number;
+  reserveYesRaw: number;
+  reserveNoRaw: number;
+  resolved: boolean;
+  winner: "yes" | "no" | null;
+}
+
+export interface LpValueSummary {
+  poolSharePct: number;
+  pendingResYesUsdc: number;
+  pendingResNoUsdc: number;
+  estTotalValueUsdc: number;
+}
+
+/**
+ * Computes accurate LP position valuation and pending residuals across both
+ * active and resolved markets, adding entry-side `excessYes`/`excessNo` surplus
+ * omitted by `@pm-amm/sdk`'s `lpPositionPnl` and avoiding post-resolution `poolValue` noise.
+ */
+export function computeLpValueSummary(input: LpValueSummaryInput): LpValueSummary {
+  const {
+    lpSharesNum,
+    totalLpSharesNum,
+    depositedUsdc,
+    price,
+    lEff,
+    cumYesPerShare,
+    cumNoPerShare,
+    yesCheckpoint,
+    noCheckpoint,
+    excessYesUsdc,
+    excessNoUsdc,
+    walletYesRaw,
+    walletNoRaw,
+    reserveYesRaw,
+    reserveNoRaw,
+    resolved,
+    winner,
+  } = input;
+
+  const deltaYesUsdc =
+    lpSharesNum > 0
+      ? Math.max(0, (cumYesPerShare - yesCheckpoint) * lpSharesNum) / 1_000_000
+      : 0;
+  const deltaNoUsdc =
+    lpSharesNum > 0
+      ? Math.max(0, (cumNoPerShare - noCheckpoint) * lpSharesNum) / 1_000_000
+      : 0;
+
+  const pendingResYesUsdc = deltaYesUsdc + Math.max(0, excessYesUsdc);
+  const pendingResNoUsdc = deltaNoUsdc + Math.max(0, excessNoUsdc);
+  const poolSharePct =
+    totalLpSharesNum > 0 && lpSharesNum > 0 ? (lpSharesNum / totalLpSharesNum) * 100 : 0;
+
+  if (resolved && winner) {
+    const winningPending = winner === "yes" ? pendingResYesUsdc : pendingResNoUsdc;
+    const winningWallet = (winner === "yes" ? walletYesRaw : walletNoRaw) / 1_000_000;
+    return {
+      poolSharePct,
+      pendingResYesUsdc,
+      pendingResNoUsdc,
+      estTotalValueUsdc: winningPending + winningWallet,
+    };
+  }
+
+  const sdkPnl = lpPositionPnl(
+    lpSharesNum,
+    totalLpSharesNum,
+    depositedUsdc * 1_000_000,
+    price,
+    lEff,
+    cumYesPerShare,
+    cumNoPerShare,
+    yesCheckpoint,
+    noCheckpoint,
+    walletYesRaw,
+    walletNoRaw,
+    reserveYesRaw,
+    reserveNoRaw,
+  );
+
+  const excessValueUsdc =
+    Math.max(0, excessYesUsdc) * price + Math.max(0, excessNoUsdc) * (1 - price);
+
+  return {
+    poolSharePct: lpSharesNum > 0 ? sdkPnl.poolSharePct : 0,
+    pendingResYesUsdc,
+    pendingResNoUsdc,
+    estTotalValueUsdc: sdkPnl.currentValue / 1_000_000 + excessValueUsdc,
+  };
+}
+
+export interface OracleScopedMarketLike {
+  collateralMint: string;
+  isResolverAuthority: boolean;
+  endTs: number;
+  state: Pick<MarketState, "resolved" | "expired">;
+  oracleSpec: { isCanonicalPulse: boolean } | null;
+}
+
+export const MAX_SETTLED_EXTERNAL_ORACLE_MARKETS = 50;
+
+export function sortPulseMarkets<T extends Pick<OracleScopedMarketLike, "endTs" | "state">>(
+  markets: T[],
+): T[] {
+  const rank = (m: T) =>
+    !m.state.resolved && !m.state.expired ? 0 : !m.state.resolved ? 1 : 2;
+  return [...markets].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    return ra === 0 ? a.endTs - b.endTs : b.endTs - a.endTs;
+  });
+}
+
+/**
+ * Shared market selector ensuring identical behavior between Oracle Keeper mode
+ * and browser Direct RPC mode when `includeAll=false`.
+ */
+export function selectOracleScopedMarkets<T extends OracleScopedMarketLike>(
+  markets: T[],
+  expectedCollateralMint: string,
+  includeAll: boolean,
+): T[] {
+  if (includeAll) {
+    return sortPulseMarkets(markets);
+  }
+
+  const liveOrCore: T[] = [];
+  const settledExternal: T[] = [];
+
+  for (const m of markets) {
+    if (m.collateralMint !== expectedCollateralMint) continue;
+    const isPulseOrOurs =
+      m.isResolverAuthority || Boolean(m.oracleSpec?.isCanonicalPulse);
+    if (isPulseOrOurs) {
+      liveOrCore.push(m);
+      continue;
+    }
+    if (m.oracleSpec === null) continue;
+    if (!m.state.resolved && !m.state.expired) {
+      liveOrCore.push(m);
+    } else if (m.state.resolved) {
+      settledExternal.push(m);
+    }
+  }
+
+  settledExternal.sort((a, b) => b.endTs - a.endTs);
+  const cappedSettled = settledExternal.slice(0, MAX_SETTLED_EXTERNAL_ORACLE_MARKETS);
+  return sortPulseMarkets([...liveOrCore, ...cappedSettled]);
 }

@@ -22,6 +22,7 @@ import {
   marketState,
   parseOracleMarketName,
   roundStrikeForAsset,
+  selectOracleScopedMarkets,
   vaultState,
   type MarketState,
   type OracleConsensusResult,
@@ -47,6 +48,8 @@ export interface EnrichedPulseMarket {
   marketPda: string;
   name: string;
   authority: string;
+  collateralMint: string;
+  isGroupLeg: boolean;
   isResolverAuthority: boolean;
   startTs: number;
   endTs: number;
@@ -59,6 +62,7 @@ export interface EnrichedPulseMarket {
   state: MarketState;
   oracleSpec: OracleMarketSpec | null;
   spotPrice: number | null;
+  oracleQuorumMet: boolean;
   fairYesBps: number | null;
   impliedWinnerNow: "yes" | "no" | null;
   resolutionProof: ResolutionProofRecord | null;
@@ -69,6 +73,7 @@ export interface EnrichedPulseVault {
   vaultPda: string;
   name: string;
   authority: string;
+  collateralMint: string;
   isResolverAuthority: boolean;
   minTotalUsdc: number;
   commitCount: number;
@@ -212,6 +217,7 @@ export class PulseKeeper {
         : 0;
 
     let spotPrice: number | null = null;
+    let oracleQuorumMet = false;
     let fairYesBps: number | null = null;
     let impliedWinnerNow: "yes" | "no" | null = null;
 
@@ -219,6 +225,7 @@ export class PulseKeeper {
       const consensus = snapshot[oracleSpec.asset];
       if (consensus && consensus.consensusPrice > 0) {
         spotPrice = consensus.consensusPrice;
+        oracleQuorumMet = consensus.quorumMet;
         impliedWinnerNow = evaluateOracleOutcome(oracleSpec, spotPrice);
         if (!state.expired && !state.resolved) {
           fairYesBps = computeDigitalOptionBps({
@@ -240,6 +247,8 @@ export class PulseKeeper {
       marketPda: pdaStr,
       name,
       authority: m.authority.toBase58(),
+      collateralMint: m.collateralMint.toBase58(),
+      isGroupLeg: !m.group.equals(PublicKey.default),
       isResolverAuthority: m.authority.equals(this.resolverPubkey),
       startTs,
       endTs,
@@ -252,6 +261,7 @@ export class PulseKeeper {
       state,
       oracleSpec,
       spotPrice,
+      oracleQuorumMet,
       fairYesBps,
       impliedWinnerNow,
       resolutionProof: proof,
@@ -279,6 +289,7 @@ export class PulseKeeper {
       vaultPda: pdaStr,
       name,
       authority: v.authority.toBase58(),
+      collateralMint: v.collateralMint.toBase58(),
       isResolverAuthority: v.authority.equals(this.resolverPubkey),
       minTotalUsdc: state.minTotalUsdc,
       commitCount: v.commitCount,
@@ -303,36 +314,15 @@ export class PulseKeeper {
     const enriched = rawMarkets.map(({ publicKey, account }) =>
       this.enrichMarket(publicKey, account, snapshot, nowSecs),
     );
+    const expectedMint = this.config.clusterConfig.collateralMint.toBase58();
 
-    const filtered = opts.includeAll
-      ? enriched.filter(
-          (m) =>
-            m.isResolverAuthority ||
-            m.oracleSpec !== null ||
-            (!m.state.resolved && !m.state.expired),
-        )
-      : opts.includeOracle
-        ? enriched.filter(
-            (m) =>
-              m.isResolverAuthority ||
-              (m.oracleSpec !== null &&
-                ((!m.state.resolved && !m.state.expired) || m.oracleSpec.isCanonicalPulse)),
-          )
-        : enriched;
-
-    return filtered.sort((a, b) => {
-      // Live markets first (soonest expiry first), then pending resolution, then resolved newest first
-      const rank = (m: EnrichedPulseMarket) => {
-        if (!m.state.resolved && !m.state.expired) return 0;
-        if (!m.state.resolved && m.state.expired) return 1;
-        return 2;
-      };
-      const ra = rank(a);
-      const rb = rank(b);
-      if (ra !== rb) return ra - rb;
-      if (ra === 0) return a.endTs - b.endTs;
-      return b.endTs - a.endTs;
-    });
+    if (opts.includeAll) {
+      return selectOracleScopedMarkets(enriched, expectedMint, true);
+    }
+    if (opts.includeOracle) {
+      return selectOracleScopedMarkets(enriched, expectedMint, false);
+    }
+    return selectOracleScopedMarkets(enriched, expectedMint, true);
   }
 
   async listVaults(opts: { includeAll?: boolean } = {}): Promise<EnrichedPulseVault[]> {
@@ -345,10 +335,15 @@ export class PulseKeeper {
     const enriched = allVaults.map(({ publicKey, account }) =>
       this.enrichVault(publicKey, account, snapshot, nowSecs),
     );
+    const expectedMint = this.config.clusterConfig.collateralMint.toBase58();
 
     const filtered = opts.includeAll
       ? enriched
-      : enriched.filter((v) => v.isResolverAuthority || v.oracleSpec !== null);
+      : enriched.filter(
+          (v) =>
+            v.collateralMint === expectedMint &&
+            (v.isResolverAuthority || v.oracleSpec !== null),
+        );
 
     return filtered.sort((a, b) => b.state.marketEndTs - a.state.marketEndTs);
   }
@@ -487,6 +482,7 @@ export class PulseKeeper {
     targetActiveCount = this.config.minActivePulseMarkets,
     seedLiquidityUsdc = this.config.defaultSeedLiquidityUsdc,
   ): Promise<Array<{ marketPda: string; name: string; signature: string }>> {
+    const effectiveLiquidityUsdc = Math.max(1, seedLiquidityUsdc);
     const existing = await this.fetchResolverMarkets();
     const nowSecs = Math.floor(Date.now() / 1000);
     const activePulse = existing.filter(({ account }) => {
@@ -517,12 +513,12 @@ export class PulseKeeper {
     let remainingCol = balances.collateral;
 
     for (let i = 0; i < needed && i < candidates.length; i++) {
-      if (remainingSol < 0.05 || remainingCol < seedLiquidityUsdc) {
+      if (remainingSol < 0.05 || remainingCol < effectiveLiquidityUsdc) {
         break;
       }
       const feed = candidates[i];
       const consensus = snapshot[feed.symbol];
-      if (!consensus || consensus.consensusPrice <= 0) continue;
+      if (!consensus || !consensus.quorumMet || consensus.consensusPrice <= 0) continue;
 
       const durationSecs = durations[i % durations.length];
       // Slight directional tilt or ATM strike rounded cleanly to asset tick
@@ -534,7 +530,7 @@ export class PulseKeeper {
         operator,
         strike,
         durationSecs,
-        depositUsdc: seedLiquidityUsdc,
+        depositUsdc: effectiveLiquidityUsdc,
       });
 
       created.push({
@@ -544,7 +540,7 @@ export class PulseKeeper {
       });
 
       remainingSol -= 0.045;
-      remainingCol -= seedLiquidityUsdc;
+      remainingCol -= effectiveLiquidityUsdc;
     }
 
     return created;

@@ -1,5 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PmAmmClient, solscanTxUrl } from "@pm-amm/sdk";
+import { PmAmmClient, solscanTxUrl, type SwapDirection } from "@pm-amm/sdk";
 import { PublicKey } from "@solana/web3.js";
 import {
   ConnectionProvider,
@@ -11,19 +11,25 @@ import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import {
   Activity,
+  CheckCircle2,
   ExternalLink,
   Flame,
+  Microscope,
   PlusCircle,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
+  Trophy,
   Users,
   X,
 } from "lucide-react";
 import type { OracleConsensusResult, PulseAssetSymbol } from "@predict-pulse/shared";
+import { FeaturedRoundCard } from "./components/FeaturedRoundCard";
 import { LaunchStudio } from "./components/LaunchStudio";
 import { MarketCard } from "./components/MarketCard";
 import { OracleTickerStrip } from "./components/OracleTickerStrip";
 import { ProofsAndMathView } from "./components/ProofsAndMathView";
+import { TractionStatsPanel } from "./components/TractionStatsPanel";
 import { TradeModal } from "./components/TradeModal";
 import { VaultList } from "./components/VaultList";
 import { WalletBar, type WalletMode } from "./components/WalletBar";
@@ -39,15 +45,26 @@ import {
   createWalletAdapterClient,
   fetchDirectChainBundle,
   fetchPricesWithFallback,
+  fetchProgramActivityStats,
   fetchResolverBundle,
   fetchSingleMarketAccount,
+  formatOnChainError,
+  type ProgramActivityStats,
   type PulseMarketView,
   type PulseVaultView,
   type ResolutionProofView,
   type ResolverHealthView,
 } from "./lib/market-client";
+import {
+  getOnboardingDismissed,
+  getSavedUiMode,
+  selectFeaturedMarket,
+  setOnboardingDismissed,
+  setSavedUiMode,
+  type UiViewMode,
+} from "./lib/ux-helpers";
 
-type MainTab = "markets" | "vaults" | "launch" | "proofs";
+type MainTab = "markets" | "vaults" | "launch" | "traction" | "proofs";
 type StatusFilter = "live" | "pending" | "resolved" | "all";
 
 interface ToastItem {
@@ -125,6 +142,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [adapterBalances, setAdapterBalances] = useState<BurnerBalances | null>(null);
 
   const [activeTab, setActiveTab] = useState<MainTab>("markets");
+  const [viewMode, setViewMode] = useState<UiViewMode>(() => getSavedUiMode());
+  const [onboardingDismissed, setOnboardingHidden] = useState(() =>
+    getOnboardingDismissed(),
+  );
   const [launchInitialMode, setLaunchInitialMode] = useState<"market" | "vault">("market");
   const [selectedAsset, setSelectedAsset] = useState<PulseAssetSymbol | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("live");
@@ -137,6 +158,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [markets, setMarkets] = useState<PulseMarketView[]>([]);
   const [vaults, setVaults] = useState<PulseVaultView[]>([]);
   const [resolutions, setResolutions] = useState<ResolutionProofView[]>([]);
+  const [activityStats, setActivityStats] = useState<ProgramActivityStats | null>(null);
   const [resolverHealth, setResolverHealth] = useState<ResolverHealthView | null>(null);
   const [viaResolver, setViaResolver] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -144,9 +166,22 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [dataError, setDataError] = useState<string | null>(null);
   const [selectedMarketPda, setSelectedMarketPda] = useState<string | null>(null);
   const [selectedMarketFallback, setSelectedMarketFallback] = useState<PulseMarketView | null>(null);
+  const [modalInitialDirection, setModalInitialDirection] = useState<SwapDirection | undefined>(undefined);
+  const [modalInitialAmountStr, setModalInitialAmountStr] = useState<string | undefined>(undefined);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const fetchSeqRef = useRef(0);
+  const resolverBackoffUntilRef = useRef(0);
+
+  const handleChangeViewMode = useCallback((mode: UiViewMode) => {
+    setViewMode(mode);
+    setSavedUiMode(mode);
+  }, []);
+
+  const handleDismissOnboarding = useCallback(() => {
+    setOnboardingHidden(true);
+    setOnboardingDismissed(true);
+  }, []);
 
   const selectedMarket = useMemo(
     () =>
@@ -228,13 +263,24 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     return res;
   }, [connection, anchorWallet, clusterConfig.isMainnet, refreshAdapterBalances]);
 
-  const refreshData = useCallback(async () => {
+  const refreshData = useCallback(async (forceRefresh = false) => {
     const seq = ++fetchSeqRef.current;
     setRefreshing(true);
     try {
       const scope = includeAllDevnet ? "all" : "oracle";
-      const resolverOut = await fetchResolverBundle(resolverUrl, scope);
+      const probeResolver =
+        Boolean(resolverUrl) &&
+        (forceRefresh || Date.now() >= resolverBackoffUntilRef.current);
+      const resolverOut = probeResolver
+        ? await fetchResolverBundle(resolverUrl, scope)
+        : null;
       if (seq !== fetchSeqRef.current) return;
+
+      if (probeResolver && resolverOut === null) {
+        resolverBackoffUntilRef.current = Date.now() + 60_000;
+      } else if (resolverOut !== null) {
+        resolverBackoffUntilRef.current = 0;
+      }
 
       const resolverClusterMatch =
         resolverOut !== null &&
@@ -243,10 +289,19 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         resolverClusterMatch ? resolverUrl : "",
         connection,
         clusterConfig,
+        forceRefresh,
       );
       if (seq !== fetchSeqRef.current) return;
 
       setPrices(priceOut.prices);
+
+      void fetchProgramActivityStats(connection, clusterConfig, forceRefresh).then(
+        (progStats) => {
+          if (seq === fetchSeqRef.current && progStats) {
+            setActivityStats(progStats);
+          }
+        },
+      );
 
       if (resolverOut && resolverClusterMatch) {
         setViaResolver(true);
@@ -263,6 +318,8 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
           priceOut.prices,
           clusterConfig,
           includeAllDevnet,
+          undefined,
+          forceRefresh,
         );
         if (seq !== fetchSeqRef.current) return;
         setMarkets(direct.markets);
@@ -271,8 +328,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       setDataError(null);
     } catch (err) {
       if (seq !== fetchSeqRef.current) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      setDataError(msg);
+      setDataError(formatOnChainError(err));
     } finally {
       if (seq === fetchSeqRef.current) {
         setLoading(false);
@@ -282,14 +338,14 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   }, [resolverUrl, connection, clusterConfig, includeAllDevnet, readClient]);
 
   useEffect(() => {
-    void refreshData();
+    void refreshData(false);
   }, [refreshData]);
 
   // Tab-visibility-aware 18s polling (respects public devnet RPC rate limits)
   useEffect(() => {
     const id = setInterval(() => {
       if (document.visibilityState === "visible") {
-        void refreshData();
+        void refreshData(false);
       }
     }, 18_000);
     return () => clearInterval(id);
@@ -358,7 +414,33 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     };
   }, [markets, vaults, resolutions, nowSecs]);
 
+  const featuredMarket = useMemo(
+    () =>
+      selectFeaturedMarket(
+        markets,
+        nowSecs,
+        clusterConfig.collateralMint.toBase58(),
+      ),
+    [markets, nowSecs, clusterConfig.collateralMint],
+  );
+
+  const openTradeModal = useCallback(
+    (
+      mkt: PulseMarketView,
+      initialDir?: SwapDirection,
+      initialAmt?: string,
+    ) => {
+      setModalInitialDirection(initialDir);
+      setModalInitialAmountStr(initialAmt);
+      setSelectedMarketFallback(mkt);
+      setSelectedMarketPda(mkt.marketPda);
+    },
+    [],
+  );
+
   const handleOpenMarketByPda = async (pda: string) => {
+    setModalInitialDirection(undefined);
+    setModalInitialAmountStr(undefined);
     const found = markets.find((m) => m.marketPda === pda);
     if (found) {
       setSelectedMarketFallback(found);
@@ -379,14 +461,14 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         setSelectedMarketFallback(view);
         setSelectedMarketPda(pda);
         setActiveTab("markets");
-        void refreshData();
+        void refreshData(true);
         return;
       }
     } catch {
       // fall through to toast
     }
     notify("info", `Market ${pda} not found on current cluster — refreshing list`);
-    void refreshData();
+    void refreshData(true);
   };
 
   return (
@@ -419,58 +501,195 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       />
 
       <main className="mx-auto max-w-7xl px-4 py-6">
-        {/* Hero / Stats Summary */}
-        <section className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0c1424] via-[#090f1b] to-[#070b12] p-5 lg:flex-row lg:items-center">
-          <div className="max-w-2xl">
-            <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
-              <Flame className="h-3.5 w-3.5" />
-              Solana pm-AMM • Time-Decaying Liquidity L(t) = L₀√(T−t)
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
-              5–60 Min Crypto Price Markets with Autonomous Multi-Oracle Settlement
-            </h1>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Trade micro-duration SOL, BTC, ETH, and JUP outcomes in one tap, seed odds
-              from Black-Scholes Φ(d₂), or crowdfund LP liquidity via Commitment Vaults.
-            </p>
-          </div>
+        {/* Hero / Featured Hot Round */}
+        {viewMode === "simple" ? (
+          <section className="mb-5 grid grid-cols-1 gap-4 rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0c1424] via-[#090f1b] to-[#070b12] p-5 lg:grid-cols-12 lg:items-center">
+            <div className={featuredMarket ? "space-y-3 lg:col-span-6" : "space-y-3 lg:col-span-12"}>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
+                <Flame className="h-3.5 w-3.5" />
+                5–60 Min Crypto Predictions • Powered by Solana pm-AMM
+              </div>
+              <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+                Predict SOL, BTC, ETH &amp; JUP Prices in One Tap
+              </h1>
+              <p className="max-w-xl text-xs leading-relaxed text-slate-300">
+                Pick <strong className="text-emerald-300">YES</strong> or{" "}
+                <strong className="text-rose-300">NO</strong> against live multi-oracle spot
+                prices. Winning tokens pay{" "}
+                <strong className="text-white">
+                  1.00 {clusterConfig.collateralSymbol}
+                </strong>{" "}
+                each once the round ends.
+              </p>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-              <div className="text-[10px] uppercase text-slate-500">Live Pulses</div>
-              <div className="font-mono text-lg font-bold text-emerald-300 tabular-nums">
-                {stats.liveCount}
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                  <div className="text-[10px] uppercase text-slate-500">Live Rounds</div>
+                  <div className="font-mono text-base font-bold text-emerald-300 tabular-nums">
+                    {stats.liveCount}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                  <div className="text-[10px] uppercase text-slate-500">Pool TVL</div>
+                  <div className="font-mono text-base font-bold text-white tabular-nums">
+                    ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2">
+                  <div className="text-[10px] uppercase text-slate-500">Settled</div>
+                  <div className="font-mono text-base font-bold text-amber-300 tabular-nums">
+                    {stats.resolvedCount}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("traction")}
+                  className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-left transition-colors hover:border-cyan-400/40"
+                >
+                  <div className="text-[10px] uppercase text-slate-500">24h Txs</div>
+                  <div className="font-mono text-base font-bold text-cyan-300 tabular-nums">
+                    {activityStats ? activityStats.txsLast24h : "—"}
+                  </div>
+                </button>
               </div>
-            </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-              <div className="text-[10px] uppercase text-slate-500">Crowd Vaults</div>
-              <div className="font-mono text-lg font-bold text-cyan-300 tabular-nums">
-                {stats.vaultCount}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-              <div className="text-[10px] uppercase text-slate-500">Pool TVL</div>
-              <div className="font-mono text-lg font-bold text-white tabular-nums">
-                ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
-              <div className="text-[10px] uppercase text-slate-500">Auto-Resolved</div>
-              <div className="font-mono text-lg font-bold text-amber-300 tabular-nums">
-                {stats.resolvedCount}
-              </div>
-            </div>
-          </div>
-        </section>
 
-        {/* Primary Navigation Tabs */}
+              <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("launch")}
+                  className="font-semibold text-emerald-300 hover:underline"
+                >
+                  + Create Custom Round
+                </button>
+                <span className="text-slate-600">•</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("proofs")}
+                  className="text-cyan-300 hover:underline"
+                >
+                  How Multi-Oracle &amp; pm-AMM Work →
+                </button>
+              </div>
+            </div>
+
+            {featuredMarket && (
+              <div className="lg:col-span-6">
+                <FeaturedRoundCard
+                  market={featuredMarket}
+                  client={activeClient}
+                  readClient={readClient}
+                  collateralBalance={activeBalances?.usdc ?? null}
+                  solBalance={activeBalances?.sol ?? null}
+                  clusterConfig={clusterConfig}
+                  nowSecs={nowSecs}
+                  viewMode={viewMode}
+                  onOpenModal={openTradeModal}
+                  onSuccess={async () => {
+                    await Promise.all([refreshData(true), refreshBalances()]);
+                  }}
+                  onNotify={notify}
+                />
+              </div>
+            )}
+          </section>
+        ) : (
+          <section className="mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-slate-800/80 bg-gradient-to-br from-[#0c1424] via-[#090f1b] to-[#070b12] p-5 lg:flex-row lg:items-center">
+            <div className="max-w-2xl">
+              <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
+                <Flame className="h-3.5 w-3.5" />
+                Solana pm-AMM • Time-Decaying Liquidity L(t) = L₀√(T−t)
+              </div>
+              <h1 className="text-xl font-bold tracking-tight text-white sm:text-2xl">
+                5–60 Min Crypto Price Markets with Autonomous Multi-Oracle Settlement
+              </h1>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                Trade micro-duration SOL, BTC, ETH, and JUP outcomes in one tap, seed odds
+                from Black-Scholes Φ(d₂), or crowdfund LP liquidity via Commitment Vaults.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-slate-500">Live Pulses</div>
+                <div className="font-mono text-lg font-bold text-emerald-300 tabular-nums">
+                  {stats.liveCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-slate-500">Crowd Vaults</div>
+                <div className="font-mono text-lg font-bold text-cyan-300 tabular-nums">
+                  {stats.vaultCount}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-slate-500">Pool TVL</div>
+                <div className="font-mono text-lg font-bold text-white tabular-nums">
+                  ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+                <div className="text-[10px] uppercase text-slate-500">Auto-Resolved</div>
+                <div className="font-mono text-lg font-bold text-amber-300 tabular-nums">
+                  {stats.resolvedCount}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 3-Step Friendly Onboarding Strip (Simple Mode) */}
+        {viewMode === "simple" && !onboardingDismissed && (
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/90 bg-[#0b111c]/80 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+              <span className="inline-flex items-center gap-1.5 text-slate-200">
+                <CheckCircle2
+                  className={`h-3.5 w-3.5 ${
+                    (activeBalances?.usdc ?? 0) > 0
+                      ? "text-emerald-400"
+                      : "text-slate-500"
+                  }`}
+                />
+                <span>
+                  <strong className="text-white">1.</strong>{" "}
+                  {(activeBalances?.usdc ?? 0) > 0
+                    ? `${activeBalances?.usdc.toFixed(0)} ${clusterConfig.collateralSymbol} Ready`
+                    : "Free Demo Balance Ready"}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-200">
+                <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                <span>
+                  <strong className="text-white">2.</strong> Pick YES / NO in 1 Tap
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-200">
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
+                <span>
+                  <strong className="text-white">3.</strong> Multi-Oracle Auto-Settles &amp;
+                  Pays 1 {clusterConfig.collateralSymbol}/win
+                </span>
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleDismissOnboarding}
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+              title="Dismiss quick-start guide"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Primary Navigation Tabs + Simple/Pro Toggle */}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-900/90 p-1 ring-1 ring-slate-800">
             {(
               [
                 { id: "markets", label: "Pulse Markets", icon: Activity },
                 { id: "vaults", label: "Commitment Vaults", icon: Users },
-                { id: "launch", label: "Launch Market / Vault", icon: PlusCircle },
+                { id: "launch", label: "Launch Studio", icon: PlusCircle },
+                { id: "traction", label: "Traction & Leaders", icon: Trophy },
                 { id: "proofs", label: "Oracle Proofs & Math", icon: ShieldCheck },
               ] as const
             ).map((t) => {
@@ -480,7 +699,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
                     activeTab === t.id
                       ? "bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 text-white ring-1 ring-emerald-400/40"
                       : "text-slate-400 hover:text-slate-200"
@@ -488,12 +707,43 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 >
                   <Icon className="h-3.5 w-3.5 text-emerald-400" />
                   {t.label}
+                  {t.id === "vaults" && vaults.length > 0 && (
+                    <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 tabular-nums">
+                      {vaults.length}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Simple vs Pro View Toggle */}
+            <div className="flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-slate-800">
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode("simple")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
+                  viewMode === "simple"
+                    ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Sparkles className="h-3 w-3" /> Simple
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeViewMode("pro")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
+                  viewMode === "pro"
+                    ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/30"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Microscope className="h-3 w-3" /> Pro Quant
+              </button>
+            </div>
+
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] text-slate-300">
               <input
                 type="checkbox"
@@ -505,7 +755,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             </label>
             <button
               type="button"
-              onClick={() => void refreshData()}
+              onClick={() => void refreshData(true)}
               disabled={refreshing}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-60"
             >
@@ -518,12 +768,11 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         {dataError && (
           <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
             <span>
-              <strong>RPC / Data Sync Warning:</strong> {dataError}. Switch RPC endpoint
-              in the top bar or click Refresh.
+              <strong>RPC / Data Sync Warning:</strong> {dataError}
             </span>
             <button
               type="button"
-              onClick={() => void refreshData()}
+              onClick={() => void refreshData(true)}
               className="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold hover:bg-rose-500/30"
             >
               Retry
@@ -620,10 +869,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                       market={m}
                       nowSecs={nowSecs}
                       collateralSymbol={clusterConfig.collateralSymbol}
-                      onOpenTrade={(mkt) => {
-                        setSelectedMarketFallback(mkt);
-                        setSelectedMarketPda(mkt.marketPda);
-                      }}
+                      expectedCollateralMint={clusterConfig.collateralMint.toBase58()}
+                      viewMode={viewMode}
+                      onOpenTrade={(mkt, initialDir) => openTradeModal(mkt, initialDir)}
                     />
                   ))}
                 </div>
@@ -658,7 +906,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             clusterConfig={clusterConfig}
             nowSecs={nowSecs}
             onRefreshAll={async () => {
-              await Promise.all([refreshData(), refreshBalances()]);
+              await Promise.all([refreshData(true), refreshBalances()]);
             }}
             onOpenMarketByPda={handleOpenMarketByPda}
             onOpenLaunchVault={() => {
@@ -683,10 +931,23 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             viaResolver={viaResolver}
             resolverHealth={resolverHealth}
             onCreated={async (targetTab) => {
-              await Promise.all([refreshData(), refreshBalances()]);
+              await Promise.all([refreshData(true), refreshBalances()]);
               setActiveTab(targetTab);
             }}
             onNotify={notify}
+          />
+        )}
+
+        {/* TRACTION & LEADERS */}
+        {activeTab === "traction" && (
+          <TractionStatsPanel
+            markets={markets}
+            vaults={vaults}
+            resolutions={resolutions}
+            activityStats={activityStats}
+            clusterConfig={clusterConfig}
+            nowSecs={nowSecs}
+            onSelectMarket={(mkt) => openTradeModal(mkt)}
           />
         )}
 
@@ -714,12 +975,17 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
           resolverUrl={resolverUrl}
           viaResolver={viaResolver}
           nowSecs={nowSecs}
+          viewMode={viewMode}
+          initialDirection={modalInitialDirection}
+          initialAmountStr={modalInitialAmountStr}
           onClose={() => {
             setSelectedMarketPda(null);
             setSelectedMarketFallback(null);
+            setModalInitialDirection(undefined);
+            setModalInitialAmountStr(undefined);
           }}
           onSuccess={async () => {
-            await Promise.all([refreshData(), refreshBalances()]);
+            await Promise.all([refreshData(true), refreshBalances()]);
           }}
           onNotify={notify}
         />

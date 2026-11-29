@@ -74,12 +74,14 @@ export function OracleTickerStrip({
                         {feed.pair}
                       </span>
                       {consensus?.quorumMet ? (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
-                          <Radio className="h-2.5 w-2.5" />
+                        <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                          <Radio className="h-2.5 w-2.5 shrink-0" />
                           {consensus.activeSources.length} feeds
                         </span>
                       ) : (
-                        <span className="text-[10px] text-amber-300">syncing</span>
+                        <span className="shrink-0 whitespace-nowrap text-[10px] text-amber-300">
+                          syncing
+                        </span>
                       )}
                     </div>
                     <div className="font-mono text-sm font-semibold text-slate-100 tabular-nums">

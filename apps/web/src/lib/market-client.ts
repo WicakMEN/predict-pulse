@@ -31,6 +31,7 @@ import {
   fetchPythOnChainQuotes,
   marketState,
   parseOracleMarketName,
+  selectOracleScopedMarkets,
   vaultState,
   type ClusterConfig,
   type MarketState,
@@ -67,6 +68,8 @@ export interface PulseMarketView {
   marketPda: string;
   name: string;
   authority: string;
+  collateralMint: string;
+  isGroupLeg: boolean;
   isResolverAuthority: boolean;
   startTs: number;
   endTs: number;
@@ -79,6 +82,7 @@ export interface PulseMarketView {
   state: MarketState;
   oracleSpec: OracleMarketSpec | null;
   spotPrice: number | null;
+  oracleQuorumMet: boolean;
   fairYesBps: number | null;
   impliedWinnerNow: "yes" | "no" | null;
   resolutionProof: ResolutionProofView | null;
@@ -89,6 +93,7 @@ export interface PulseVaultView {
   vaultPda: string;
   name: string;
   authority: string;
+  collateralMint: string;
   isResolverAuthority: boolean;
   minTotalUsdc: number;
   commitCount: number;
@@ -188,6 +193,9 @@ export function formatOnChainError(err: unknown): string {
   if (/429|Too Many Requests/i.test(msg)) {
     return "RPC endpoint rate-limited (429). Retry shortly or set a custom RPC in the header.";
   }
+  if (/AbortError|TimeoutError|timed out/i.test(msg)) {
+    return "Request timed out — RPC or oracle endpoint was slow. Please retry.";
+  }
   return msg;
 }
 
@@ -208,10 +216,48 @@ async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 5000): 
   }
 }
 
+const DIRECT_PRICE_CACHE_TTL_MS = 10_000;
+const DIRECT_CHAIN_CACHE_TTL_MS = 12_000;
+const PROGRAM_ACTIVITY_CACHE_TTL_MS = 60_000;
+
+let directPriceCache: {
+  key: string;
+  atMs: number;
+  prices: Record<PulseAssetSymbol, OracleConsensusResult>;
+} | null = null;
+
+let directChainCache: {
+  key: string;
+  atMs: number;
+  rawMarkets: Array<{ publicKey: PublicKey; account: MarketAccount }>;
+  rawVaults: Array<{ publicKey: PublicKey; account: CommitmentVaultAccount }>;
+} | null = null;
+
+export interface ProgramActivityStats {
+  sampledTxCount: number;
+  confirmedTxCount: number;
+  txsLast24h: number;
+  latestTxTs: number | null;
+  programSolscanUrl: string;
+}
+
+let programActivityCache: {
+  key: string;
+  atMs: number;
+  stats: ProgramActivityStats;
+} | null = null;
+
+export function clearDirectClientCaches(): void {
+  directPriceCache = null;
+  directChainCache = null;
+  programActivityCache = null;
+}
+
 export async function fetchPricesWithFallback(
   resolverUrl: string,
   connection: Connection,
   clusterConfig: ClusterConfig,
+  forceRefresh = false,
 ): Promise<{
   prices: Record<PulseAssetSymbol, OracleConsensusResult>;
   viaResolver: boolean;
@@ -221,13 +267,23 @@ export async function fetchPricesWithFallback(
       const res = await fetchJson<{
         ok: boolean;
         prices: Record<PulseAssetSymbol, OracleConsensusResult>;
-      }>(`${resolverUrl}/api/prices`);
+      }>(`${resolverUrl}/api/prices${forceRefresh ? "?refresh=1" : ""}`);
       if (res.ok && res.prices) {
         return { prices: res.prices, viaResolver: true };
       }
     } catch {
       // Fallback to direct client-side multi-oracle aggregation
     }
+  }
+
+  const priceCacheKey = `${clusterConfig.cluster}|${clusterConfig.rpcUrl}|${clusterConfig.mainnetPythRpcUrl}`;
+  if (
+    !forceRefresh &&
+    directPriceCache &&
+    directPriceCache.key === priceCacheKey &&
+    Date.now() - directPriceCache.atMs < DIRECT_PRICE_CACHE_TTL_MS
+  ) {
+    return { prices: directPriceCache.prices, viaResolver: false };
   }
 
   const pythSource: OracleSourceName = clusterConfig.isMainnet
@@ -343,6 +399,7 @@ export async function fetchPricesWithFallback(
     });
   }
 
+  directPriceCache = { key: priceCacheKey, atMs: Date.now(), prices };
   return { prices, viaResolver: false };
 }
 
@@ -368,6 +425,7 @@ export function buildMarketViewFromAccount(
       : 0;
 
   let spotPrice: number | null = null;
+  let oracleQuorumMet = false;
   let fairYesBps: number | null = null;
   let impliedWinnerNow: "yes" | "no" | null = null;
 
@@ -375,6 +433,7 @@ export function buildMarketViewFromAccount(
     const c = prices[oracleSpec.asset];
     if (c && c.consensusPrice > 0) {
       spotPrice = c.consensusPrice;
+      oracleQuorumMet = c.quorumMet;
       impliedWinnerNow = evaluateOracleOutcome(oracleSpec, spotPrice);
       if (!state.expired && !state.resolved) {
         fairYesBps = computeDigitalOptionBps({
@@ -394,6 +453,8 @@ export function buildMarketViewFromAccount(
     marketPda: pdaStr,
     name,
     authority: m.authority.toBase58(),
+    collateralMint: m.collateralMint.toBase58(),
+    isGroupLeg: !m.group.equals(PublicKey.default),
     isResolverAuthority: resolverPubkey ? m.authority.toBase58() === resolverPubkey : false,
     startTs,
     endTs,
@@ -406,6 +467,7 @@ export function buildMarketViewFromAccount(
     state,
     oracleSpec,
     spotPrice,
+    oracleQuorumMet,
     fairYesBps,
     impliedWinnerNow,
     resolutionProof: null,
@@ -434,6 +496,7 @@ export function buildVaultViewFromAccount(
     vaultPda: pdaStr,
     name,
     authority: v.authority.toBase58(),
+    collateralMint: v.collateralMint.toBase58(),
     isResolverAuthority: resolverPubkey ? v.authority.toBase58() === resolverPubkey : false,
     minTotalUsdc: state.minTotalUsdc,
     commitCount: v.commitCount,
@@ -620,20 +683,28 @@ export async function fetchResolverBundle(
 export function shouldIncludeDirectMarket(
   m: PulseMarketView,
   includeAll: boolean,
+  expectedCollateralMint?: string,
 ): boolean {
   if (includeAll) return true;
+  if (expectedCollateralMint && m.collateralMint !== expectedCollateralMint) {
+    return false;
+  }
   return (
     m.isResolverAuthority ||
     (m.oracleSpec !== null &&
-      ((!m.state.resolved && !m.state.expired) || m.oracleSpec.isCanonicalPulse))
+      (!m.state.expired || m.state.resolved || m.oracleSpec.isCanonicalPulse))
   );
 }
 
 export function shouldIncludeDirectVault(
   v: PulseVaultView,
   includeAll: boolean,
+  expectedCollateralMint?: string,
 ): boolean {
   if (includeAll) return true;
+  if (expectedCollateralMint && v.collateralMint !== expectedCollateralMint) {
+    return false;
+  }
   return v.isResolverAuthority || v.oracleSpec !== null;
 }
 
@@ -643,33 +714,49 @@ export async function fetchDirectChainBundle(
   clusterConfig: ClusterConfig,
   includeAll: boolean,
   resolverPubkey?: string,
+  forceRefresh = false,
 ): Promise<{
   markets: PulseMarketView[];
   vaults: PulseVaultView[];
 }> {
-  const [rawMarkets, rawVaults] = await Promise.all([
-    readClient.fetchAllMarkets(MARKET_ACCOUNT_SIZE),
-    readClient.fetchAllVaults(),
-  ]);
+  const expectedMint = clusterConfig.collateralMint.toBase58();
+  const chainCacheKey = `${clusterConfig.rpcUrl}|${clusterConfig.programId.toBase58()}|${expectedMint}`;
+  let rawMarkets: Array<{ publicKey: PublicKey; account: MarketAccount }>;
+  let rawVaults: Array<{ publicKey: PublicKey; account: CommitmentVaultAccount }>;
 
-  const markets = rawMarkets
-    .map(({ publicKey, account }) =>
-      buildMarketViewFromAccount(
-        publicKey,
-        account,
-        prices,
-        clusterConfig,
-        resolverPubkey,
-      ),
-    )
-    .filter((m) => shouldIncludeDirectMarket(m, includeAll))
-    .sort((a, b) => {
-      const rank = (m: PulseMarketView) =>
-        !m.state.resolved && !m.state.expired ? 0 : !m.state.resolved ? 1 : 2;
-      const d = rank(a) - rank(b);
-      if (d !== 0) return d;
-      return rank(a) === 0 ? a.endTs - b.endTs : b.endTs - a.endTs;
-    });
+  if (
+    !forceRefresh &&
+    directChainCache &&
+    directChainCache.key === chainCacheKey &&
+    Date.now() - directChainCache.atMs < DIRECT_CHAIN_CACHE_TTL_MS
+  ) {
+    rawMarkets = directChainCache.rawMarkets;
+    rawVaults = directChainCache.rawVaults;
+  } else {
+    const [fetchedMarkets, fetchedVaults] = await Promise.all([
+      readClient.fetchAllMarkets(MARKET_ACCOUNT_SIZE),
+      readClient.fetchAllVaults(),
+    ]);
+    rawMarkets = fetchedMarkets;
+    rawVaults = fetchedVaults;
+    directChainCache = {
+      key: chainCacheKey,
+      atMs: Date.now(),
+      rawMarkets,
+      rawVaults,
+    };
+  }
+
+  const enrichedMarkets = rawMarkets.map(({ publicKey, account }) =>
+    buildMarketViewFromAccount(
+      publicKey,
+      account,
+      prices,
+      clusterConfig,
+      resolverPubkey,
+    ),
+  );
+  const markets = selectOracleScopedMarkets(enrichedMarkets, expectedMint, includeAll);
 
   const vaults = rawVaults
     .map(({ publicKey, account }) =>
@@ -681,7 +768,7 @@ export async function fetchDirectChainBundle(
         resolverPubkey,
       ),
     )
-    .filter((v) => shouldIncludeDirectVault(v, includeAll))
+    .filter((v) => shouldIncludeDirectVault(v, includeAll, expectedMint))
     .sort((a, b) => b.state.marketEndTs - a.state.marketEndTs);
 
   return { markets, vaults };
@@ -759,4 +846,63 @@ export async function triggerKeeperTick(resolverUrl: string): Promise<{
     launchedVaults: res.report?.launchedVaults?.length ?? 0,
     errors: res.report?.errors ?? [],
   };
+}
+
+/**
+ * Fetches lightweight recent signature statistics for the pm-AMM program
+ * (1 RPC call cached for 60s) so the Traction view reflects genuine chain velocity.
+ */
+export async function fetchProgramActivityStats(
+  connection: Connection,
+  clusterConfig: ClusterConfig,
+  forceRefresh = false,
+): Promise<ProgramActivityStats | null> {
+  const key = `${clusterConfig.rpcUrl}|${clusterConfig.programId.toBase58()}`;
+  if (
+    !forceRefresh &&
+    programActivityCache &&
+    programActivityCache.key === key &&
+    Date.now() - programActivityCache.atMs < PROGRAM_ACTIVITY_CACHE_TTL_MS
+  ) {
+    return programActivityCache.stats;
+  }
+
+  try {
+    const sigs = await connection.getSignaturesForAddress(
+      clusterConfig.programId,
+      { limit: 100 },
+      "confirmed",
+    );
+    const cutoff24h = Math.floor(Date.now() / 1000) - 86_400;
+    let confirmedTxCount = 0;
+    let txsLast24h = 0;
+    let latestTxTs: number | null = null;
+
+    for (const s of sigs) {
+      if (s.err === null) confirmedTxCount++;
+      if (typeof s.blockTime === "number") {
+        if (latestTxTs === null || s.blockTime > latestTxTs) {
+          latestTxTs = s.blockTime;
+        }
+        if (s.blockTime >= cutoff24h && s.err === null) {
+          txsLast24h++;
+        }
+      }
+    }
+
+    const stats: ProgramActivityStats = {
+      sampledTxCount: sigs.length,
+      confirmedTxCount,
+      txsLast24h,
+      latestTxTs,
+      programSolscanUrl: solscanAccountUrl(
+        clusterConfig.programId.toBase58(),
+        clusterConfig.cluster,
+      ),
+    };
+    programActivityCache = { key, atMs: Date.now(), stats };
+    return stats;
+  } catch {
+    return programActivityCache?.key === key ? programActivityCache.stats : null;
+  }
 }

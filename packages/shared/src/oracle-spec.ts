@@ -134,7 +134,7 @@ export function parseOracleMarketName(
 
   // Natural format support: e.g. "SOL/USD >= $84.80", "SOL-USD >= $70", "Will BTC > $60,000?", "AC SOL>70.25", "BTC>=64k 11/17"
   const naturalRe =
-    /\b(SOL|BTC|ETH|JUP)(?:[\/-]USD[CT]?)?\s*(>=|<=|>|<)\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)([kK])?(?![a-zA-Z])/i;
+    /\b(SOL|BTC|ETH|JUP)(?:[\/-]USD[CT]?)?\s*(>=|<=|>|<)\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)([kK])?(?![a-zA-Z0-9%])/i;
   const m2 = name.match(naturalRe);
   if (m2) {
     const assetUpper = m2[1].toUpperCase();
@@ -142,6 +142,41 @@ export function parseOracleMarketName(
     const operator = m2[2] as OracleOperator;
     const baseNum = Number(m2[3].replace(/,/g, ""));
     const multiplier = m2[4] ? 1000 : 1;
+    const strike = baseNum * multiplier;
+    if (!Number.isFinite(strike) || strike <= 0) return null;
+    return {
+      asset: assetUpper,
+      operator,
+      strike,
+      windowLabel: "spot",
+      targetEndTs: onChainEndTs,
+      canonicalName: name,
+      isCanonicalPulse: false,
+    };
+  }
+
+  // English natural format support: e.g.
+  // "Will SOL close above $322 on Nov 29, 2026?"
+  // "SOL above $70 at 2026-11-30 12:00 UTC? (CoinGecko)"
+  // "Will BTC close above $100k on Dec 31, 2026?"
+  // "PriceCall: ETH below 1800 @ 2026-11-25T03:50:09Z"
+  const englishRe =
+    /\b(SOL|BTC|ETH|JUP)(?:[\/-]USD[CT]?)?\b(?:\s+(?:price|will))?(?:\s+(?:be|close|closes|trade|trades|finish|settle|stay))?\s+(at\s+or\s+above|at\s+or\s+below|above|over|below|under)\s+\$?([0-9][0-9,]*(?:\.[0-9]+)?)([kK])?(?![a-zA-Z0-9%])/i;
+  const m3 = name.match(englishRe);
+  if (m3) {
+    const assetUpper = m3[1].toUpperCase();
+    if (!isSupportedAsset(assetUpper)) return null;
+    const phrase = m3[2].toLowerCase().replace(/\s+/g, " ");
+    const operator: OracleOperator =
+      phrase === "at or above"
+        ? ">="
+        : phrase === "at or below"
+          ? "<="
+          : phrase === "above" || phrase === "over"
+            ? ">"
+            : "<";
+    const baseNum = Number(m3[3].replace(/,/g, ""));
+    const multiplier = m3[4] ? 1000 : 1;
     const strike = baseNum * multiplier;
     if (!Number.isFinite(strike) || strike <= 0) return null;
     return {

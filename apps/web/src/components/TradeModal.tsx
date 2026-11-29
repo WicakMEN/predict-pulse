@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { BN } from "@anchor-lang/core";
 import {
   i80f48ToNumber,
-  lpPositionPnl,
   poolValue,
   simulateLpDeposit,
   solscanTxUrl,
@@ -12,18 +11,22 @@ import {
 } from "@pm-amm/sdk";
 import { PublicKey } from "@solana/web3.js";
 import {
+  ArrowDownRight,
   ArrowLeftRight,
+  ArrowUpRight,
   Bot,
   CheckCircle2,
   Droplets,
   ExternalLink,
   Scale,
+  Share2,
   ShieldCheck,
   X,
 } from "lucide-react";
 import {
   ORACLE_FEEDS,
   computeDigitalOptionBps,
+  computeLpValueSummary,
   formatCountdown,
   formatStrikeUsd,
   marketState,
@@ -41,6 +44,12 @@ import {
   type PulseMarketView,
   type UserMarketPosition,
 } from "../lib/market-client";
+import {
+  buildShareToXUrl,
+  formatHumanMarketQuestion,
+  getOutcomeDirectionLabels,
+  type UiViewMode,
+} from "../lib/ux-helpers";
 import { formatUsd } from "./OracleTickerStrip";
 
 interface TradeModalProps {
@@ -54,6 +63,9 @@ interface TradeModalProps {
   resolverUrl: string;
   viaResolver: boolean;
   nowSecs: number;
+  viewMode?: UiViewMode;
+  initialDirection?: SwapDirection;
+  initialAmountStr?: string;
   onClose: () => void;
   onSuccess: () => Promise<void>;
   onNotify: (kind: "success" | "error" | "info", msg: string, txSig?: string) => void;
@@ -82,14 +94,29 @@ export function TradeModal(props: TradeModalProps) {
     resolverUrl,
     viaResolver,
     nowSecs,
+    viewMode = "simple",
+    initialDirection,
+    initialAmountStr,
     onClose,
     onSuccess,
     onNotify,
   } = props;
 
+  const isSimple = viewMode === "simple";
+  const humanQuestion = formatHumanMarketQuestion(market.oracleSpec, market.name);
+  const sideLabels = getOutcomeDirectionLabels(market.oracleSpec);
+
   const [rawMarket, setRawMarket] = useState<MarketAccount | null>(null);
   const [position, setPosition] = useState<UserMarketPosition | null>(null);
   const [busy, setBusy] = useState(false);
+  const [lastConfirmedShare, setLastConfirmedShare] = useState<{
+    kind: "call" | "win";
+    sideLabel: string;
+    amountUsdc: string;
+    payoutUsdc?: string;
+    multiplier?: string;
+    txSig: string;
+  } | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -139,11 +166,34 @@ export function TradeModal(props: TradeModalProps) {
   const [tab, setTab] = useState<ModalTab>(
     market.state.resolved || nowSecs >= market.endTs ? "settle" : "swap",
   );
-  const [direction, setDirection] = useState<SwapDirection>("usdcToYes");
-  const [amountStr, setAmountStr] = useState("5");
+  const [direction, setDirection] = useState<SwapDirection>(
+    initialDirection ?? "usdcToYes",
+  );
+  const [showAllDirections, setShowAllDirections] = useState<boolean>(
+    () =>
+      viewMode === "pro" ||
+      (initialDirection !== undefined &&
+        initialDirection !== "usdcToYes" &&
+        initialDirection !== "usdcToNo"),
+  );
+  const [amountStr, setAmountStr] = useState(initialAmountStr ?? "5");
   const [slippageBps, setSlippageBps] = useState(100);
   const [lpDepositStr, setLpDepositStr] = useState("10");
   const [redeemStr, setRedeemStr] = useState("1");
+
+  useEffect(() => {
+    setDirection(initialDirection ?? "usdcToYes");
+    if (initialAmountStr) {
+      setAmountStr(initialAmountStr);
+    }
+    setLastConfirmedShare(null);
+    setShowAllDirections(
+      viewMode === "pro" ||
+        (initialDirection !== undefined &&
+          initialDirection !== "usdcToYes" &&
+          initialDirection !== "usdcToNo"),
+    );
+  }, [market.marketPda, initialDirection, initialAmountStr, viewMode]);
 
   const reloadDetail = useCallback(async () => {
     const [acc, pos] = await Promise.all([
@@ -219,45 +269,36 @@ export function TradeModal(props: TradeModalProps) {
     };
   }, [lpAmountNum, liveState.price, liveState.lEff, liveTotalLpSharesNum, secondsLeft, liveLZero]);
 
-  const lpPnl = useMemo(() => {
-    if (!rawMarket || !position || position.lpSharesNum <= 0) return null;
-    return lpPositionPnl(
-      position.lpSharesNum,
-      liveTotalLpSharesNum,
-      position.lpDepositedUsdc * 1_000_000,
-      liveState.price,
-      liveState.lEff,
-      i80f48ToNumber(rawMarket.cumYesPerShare),
-      i80f48ToNumber(rawMarket.cumNoPerShare),
-      position.lpYesCheckpoint,
-      position.lpNoCheckpoint,
-      position.yesBalanceRaw,
-      position.noBalanceRaw,
-      liveState.x,
-      liveState.y,
-    );
+  const lpSummary = useMemo(() => {
+    if (!rawMarket || !position) return null;
+    return computeLpValueSummary({
+      lpSharesNum: position.lpSharesNum,
+      totalLpSharesNum: liveTotalLpSharesNum,
+      depositedUsdc: position.lpDepositedUsdc,
+      price: liveState.price,
+      lEff: liveState.lEff,
+      cumYesPerShare: i80f48ToNumber(rawMarket.cumYesPerShare),
+      cumNoPerShare: i80f48ToNumber(rawMarket.cumNoPerShare),
+      yesCheckpoint: position.lpYesCheckpoint,
+      noCheckpoint: position.lpNoCheckpoint,
+      excessYesUsdc: position.lpExcessYes,
+      excessNoUsdc: position.lpExcessNo,
+      walletYesRaw: position.yesBalanceRaw,
+      walletNoRaw: position.noBalanceRaw,
+      reserveYesRaw: liveState.x,
+      reserveNoRaw: liveState.y,
+      resolved: liveState.resolved,
+      winner: liveState.winner,
+    });
   }, [rawMarket, position, liveTotalLpSharesNum, liveState]);
 
-  const pendingResYes = useMemo(() => {
-    if (!rawMarket || !position) return 0;
-    const delta =
-      position.lpSharesNum > 0
-        ? Math.max(0, (i80f48ToNumber(rawMarket.cumYesPerShare) - position.lpYesCheckpoint) * position.lpSharesNum)
-        : 0;
-    return delta / 1_000_000 + position.lpExcessYes;
-  }, [rawMarket, position]);
-
-  const pendingResNo = useMemo(() => {
-    if (!rawMarket || !position) return 0;
-    const delta =
-      position.lpSharesNum > 0
-        ? Math.max(0, (i80f48ToNumber(rawMarket.cumNoPerShare) - position.lpNoCheckpoint) * position.lpSharesNum)
-        : 0;
-    return delta / 1_000_000 + position.lpExcessNo;
-  }, [rawMarket, position]);
+  const pendingResYes = lpSummary?.pendingResYesUsdc ?? 0;
+  const pendingResNo = lpSummary?.pendingResNoUsdc ?? 0;
 
   const hasUnclaimedResiduals =
     pendingResYes >= 0.000001 || pendingResNo >= 0.000001;
+  const collateralMismatch =
+    market.collateralMint !== clusterConfig.collateralMint.toBase58();
 
   const isCreatorAuthority =
     activePubkey !== null && activePubkey === market.authority;
@@ -268,18 +309,20 @@ export function TradeModal(props: TradeModalProps) {
     setPosition(pos);
   };
 
-  const runTx = async (label: string, fn: () => Promise<string>) => {
+  const runTx = async (label: string, fn: () => Promise<string>): Promise<string | null> => {
     if (!client) {
       onNotify("error", "Connect a wallet or wait for burner wallet to finish funding");
-      return;
+      return null;
     }
     setBusy(true);
     try {
       const sig = await fn();
       onNotify("success", `${label} confirmed!`, sig);
       await Promise.all([refreshDetailNow(), onSuccess()]);
+      return sig;
     } catch (err) {
       onNotify("error", `${label} failed: ${formatOnChainError(err)}`);
+      return null;
     } finally {
       setBusy(false);
     }
@@ -288,9 +331,21 @@ export function TradeModal(props: TradeModalProps) {
   const handleSwap = async () => {
     if (!quoteResult.quote || amountMicro <= 0) return;
     const minOut = minOutput(quoteResult.quote, slippageBps);
-    await runTx(selectedSwapMeta.label, () =>
+    const sig = await runTx(selectedSwapMeta.label, () =>
       client!.send.swap(marketPk, direction, amountMicro, minOut),
     );
+    if (sig && (direction === "usdcToYes" || direction === "usdcToNo")) {
+      const stakeNum = amountMicro / 1_000_000;
+      const outNum = quoteResult.quote.out / 1_000_000;
+      setLastConfirmedShare({
+        kind: "call",
+        sideLabel: direction === "usdcToYes" ? sideLabels.yesAction : sideLabels.noAction,
+        amountUsdc: `${stakeNum.toFixed(2)} ${clusterConfig.collateralSymbol}`,
+        payoutUsdc: `${outNum.toFixed(2)} ${clusterConfig.collateralSymbol}`,
+        multiplier: stakeNum > 0 ? `${(outNum / stakeNum).toFixed(2)}x` : undefined,
+        txSig: sig,
+      });
+    }
   };
 
   const handleDepositLp = async () => {
@@ -322,7 +377,19 @@ export function TradeModal(props: TradeModalProps) {
   };
 
   const handleClaimWinnings = async () => {
-    await runTx("Claim Winnings", () => client!.send.claimWinnings(marketPk));
+    const claimedAmt = winningBal;
+    const sig = await runTx("Claim Winnings", () =>
+      client!.send.claimWinnings(marketPk),
+    );
+    if (sig && winner) {
+      setLastConfirmedShare({
+        kind: "win",
+        sideLabel: winner.toUpperCase(),
+        amountUsdc: `${claimedAmt.toFixed(2)} ${winner.toUpperCase()}`,
+        payoutUsdc: `${claimedAmt.toFixed(2)} ${clusterConfig.collateralSymbol}`,
+        txSig: sig,
+      });
+    }
   };
 
   const handleKeeperResolve = async () => {
@@ -392,7 +459,14 @@ export function TradeModal(props: TradeModalProps) {
                     : `Closes in ${formatCountdown(secondsLeft)}`}
               </span>
             </div>
-            <h2 className="text-base font-bold text-white">{market.name}</h2>
+            <h2 className="text-base font-bold text-white">
+              {isSimple ? humanQuestion : market.name}
+            </h2>
+            {isSimple && market.oracleSpec && (
+              <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
+                {market.name}
+              </div>
+            )}
             <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
               <span>YES {yesPct.toFixed(1)}%</span>
               <span>NO {(100 - yesPct).toFixed(1)}%</span>
@@ -468,8 +542,8 @@ export function TradeModal(props: TradeModalProps) {
               </div>
             </div>
             <div>
-              <div className="text-[10px] uppercase text-slate-400">
-                Available {clusterConfig.collateralSymbol}
+              <div className="text-[10px] text-slate-400">
+                <span className="uppercase">Available</span> {clusterConfig.collateralSymbol}
               </div>
               <div className="font-mono font-semibold text-white">
                 {collateralBalance !== null ? collateralBalance.toFixed(2) : "—"}
@@ -478,6 +552,14 @@ export function TradeModal(props: TradeModalProps) {
           </div>
         )}
 
+        {collateralMismatch && (
+          <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200">
+            This market settles in mint{" "}
+            <code className="font-mono">{market.collateralMint}</code> (not{" "}
+            {clusterConfig.collateralSymbol}). Trading/LP is disabled to prevent mint
+            mismatches.
+          </div>
+        )}
         {!client && (
           <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
             Wallet not connected — connect an Extension wallet or switch to 1-Tap Burner
@@ -487,8 +569,61 @@ export function TradeModal(props: TradeModalProps) {
         {client && missingSolForFees && (
           <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
             Active wallet has {(solBalance ?? 0).toFixed(4)} SOL — send ~0.05 devnet SOL
-            via <span className="font-mono underline">faucet.solana.com</span> to submit
-            on-chain transactions.
+            via{" "}
+            <a
+              href="https://faucet.solana.com"
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono underline hover:text-white"
+            >
+              faucet.solana.com
+            </a>{" "}
+            to submit on-chain transactions.
+          </div>
+        )}
+
+        {/* Post-Tx Celebration + Share to X */}
+        {lastConfirmedShare && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-xs">
+            <div>
+              <div className="font-bold text-emerald-300">
+                {lastConfirmedShare.kind === "win"
+                  ? "Winnings claimed!"
+                  : `Order confirmed: ${lastConfirmedShare.sideLabel}`}
+              </div>
+              <div className="mt-0.5 text-slate-300">
+                {lastConfirmedShare.payoutUsdc
+                  ? `Est. return: ${lastConfirmedShare.payoutUsdc}`
+                  : lastConfirmedShare.amountUsdc}{" "}
+                •{" "}
+                <a
+                  href={solscanTxUrl(lastConfirmedShare.txSig, clusterConfig.cluster)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-cyan-300 underline"
+                >
+                  View Tx on Solscan
+                </a>
+              </div>
+            </div>
+            <a
+              href={buildShareToXUrl({
+                kind: lastConfirmedShare.kind,
+                question: humanQuestion,
+                sideLabel: lastConfirmedShare.sideLabel,
+                amountUsdc: lastConfirmedShare.amountUsdc,
+                payoutUsdc: lastConfirmedShare.payoutUsdc,
+                multiplier: lastConfirmedShare.multiplier,
+                appUrl:
+                  typeof window !== "undefined" ? window.location.origin : undefined,
+              })}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-slate-950 shadow hover:bg-slate-200"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              {lastConfirmedShare.kind === "win" ? "Flex Win on X" : "Share Call on X"}
+            </a>
           </div>
         )}
 
@@ -496,7 +631,7 @@ export function TradeModal(props: TradeModalProps) {
         <div className="mb-4 flex gap-1 rounded-xl bg-slate-900/90 p-1 ring-1 ring-slate-800">
           {(
             [
-              { id: "swap", label: "Trade Outcome", icon: ArrowLeftRight },
+              { id: "swap", label: isSimple ? "Predict Outcome" : "Trade Outcome", icon: ArrowLeftRight },
               { id: "lp", label: "Liquidity (LP)", icon: Droplets },
               { id: "settle", label: "Resolve & Claim", icon: Scale },
             ] as const
@@ -523,24 +658,95 @@ export function TradeModal(props: TradeModalProps) {
         {/* SWAP TAB */}
         {tab === "swap" && (
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-              {SWAP_OPTIONS.map((opt) => (
-                <button
-                  key={opt.dir}
-                  type="button"
-                  onClick={() => setDirection(opt.dir)}
-                  className={`rounded-lg px-2 py-2 text-xs font-semibold transition-all ${
-                    direction === opt.dir
-                      ? opt.dir.includes("Yes")
-                        ? "bg-emerald-500 text-slate-950"
-                        : "bg-cyan-400 text-slate-950"
-                      : "bg-slate-900 text-slate-300 ring-1 ring-slate-800 hover:bg-slate-800"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            {isSimple && !showAllDirections ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDirection("usdcToYes")}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold transition-all ${
+                      direction === "usdcToYes"
+                        ? "bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-950/40"
+                        : "bg-slate-900 text-slate-200 ring-1 ring-slate-700 hover:bg-slate-800"
+                    }`}
+                  >
+                    {sideLabels.isBullishYes ? (
+                      <ArrowUpRight className="h-4 w-4" />
+                    ) : (
+                      <ArrowDownRight className="h-4 w-4" />
+                    )}
+                    Bet {sideLabels.yesAction}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDirection("usdcToNo")}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs font-bold transition-all ${
+                      direction === "usdcToNo"
+                        ? "bg-rose-500 text-white shadow-lg shadow-rose-950/40"
+                        : "bg-slate-900 text-slate-200 ring-1 ring-slate-700 hover:bg-slate-800"
+                    }`}
+                  >
+                    {sideLabels.isBullishYes ? (
+                      <ArrowDownRight className="h-4 w-4" />
+                    ) : (
+                      <ArrowUpRight className="h-4 w-4" />
+                    )}
+                    Bet {sideLabels.noAction}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-400">
+                    Each winning token pays 1.00 {clusterConfig.collateralSymbol}.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAllDirections(true)}
+                    className="font-medium text-cyan-300 hover:underline"
+                  >
+                    {position && (position.yesBalance > 0 || position.noBalance > 0)
+                      ? "Sell holdings / flip side →"
+                      : "Sell / YES↔NO routes →"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  {SWAP_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.dir}
+                      type="button"
+                      onClick={() => setDirection(opt.dir)}
+                      className={`rounded-lg px-2 py-2 text-xs font-semibold transition-all ${
+                        direction === opt.dir
+                          ? opt.dir.includes("Yes")
+                            ? "bg-emerald-500 text-slate-950"
+                            : "bg-cyan-400 text-slate-950"
+                          : "bg-slate-900 text-slate-300 ring-1 ring-slate-800 hover:bg-slate-800"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {isSimple && (
+                  <div className="text-right">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (direction !== "usdcToYes" && direction !== "usdcToNo") {
+                          setDirection("usdcToYes");
+                        }
+                        setShowAllDirections(false);
+                      }}
+                      className="text-[11px] text-slate-400 hover:text-cyan-300"
+                    >
+                      ← Back to simple YES / NO view
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div>
               <div className="mb-1.5 flex items-center justify-between text-xs">
@@ -633,28 +839,35 @@ export function TradeModal(props: TradeModalProps) {
                     </span>
                   </div>
                   {(direction === "usdcToYes" || direction === "usdcToNo") &&
-                    quoteResult.quote.out > 0 && (
-                      <>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">Effective Entry Price</span>
-                          <span className="font-mono text-slate-200">
-                            ${(amountMicro / quoteResult.quote.out).toFixed(4)} /{" "}
-                            {selectedSwapMeta.outLabel}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-slate-400">
-                            Max Payout if {selectedSwapMeta.outLabel} Wins
-                          </span>
-                          <span className="font-mono text-cyan-300">
-                            {(quoteResult.quote.out / 1_000_000).toFixed(2)}{" "}
-                            {clusterConfig.collateralSymbol} (+
-                            {(((quoteResult.quote.out - amountMicro) / amountMicro) * 100).toFixed(1)}
-                            %)
-                          </span>
-                        </div>
-                      </>
-                    )}
+                    quoteResult.quote.out > 0 && (() => {
+                      const roiPct = ((quoteResult.quote.out - amountMicro) / amountMicro) * 100;
+                      return (
+                        <>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Effective Entry Price</span>
+                            <span className="font-mono text-slate-200">
+                              ${(amountMicro / quoteResult.quote.out).toFixed(4)} /{" "}
+                              {selectedSwapMeta.outLabel}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">
+                              Max Payout if {selectedSwapMeta.outLabel} Wins
+                            </span>
+                            <span
+                              className={`font-mono ${
+                                roiPct >= 0 ? "text-cyan-300" : "text-amber-300"
+                              }`}
+                            >
+                              {(quoteResult.quote.out / 1_000_000).toFixed(2)}{" "}
+                              {clusterConfig.collateralSymbol} (
+                              {roiPct >= 0 ? "+" : ""}
+                              {roiPct.toFixed(1)}%)
+                            </span>
+                          </div>
+                        </>
+                      );
+                    })()}
                   {(direction === "yesToUsdc" || direction === "noToUsdc") &&
                     amountMicro > 0 && (
                       <div className="flex justify-between">
@@ -700,6 +913,7 @@ export function TradeModal(props: TradeModalProps) {
               disabled={
                 busy ||
                 !client ||
+                collateralMismatch ||
                 !quoteResult.quote ||
                 quoteResult.quote.out <= 0 ||
                 swapExceedsBalance ||
@@ -735,6 +949,7 @@ export function TradeModal(props: TradeModalProps) {
                   disabled={
                     busy ||
                     !client ||
+                    collateralMismatch ||
                     expired ||
                     resolved ||
                     !Number.isFinite(lpAmountNum) ||
@@ -772,12 +987,12 @@ export function TradeModal(props: TradeModalProps) {
               )}
             </div>
 
-            {lpPnl && position && (
+            {lpSummary && position && position.lpSharesNum > 0 && (
               <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs tabular-nums sm:grid-cols-4">
                 <div>
                   <div className="text-[10px] uppercase text-slate-500">Pool Share</div>
                   <div className="font-mono font-semibold text-white">
-                    {lpPnl.poolSharePct.toFixed(2)}%
+                    {lpSummary.poolSharePct.toFixed(2)}%
                   </div>
                 </div>
                 <div>
@@ -789,15 +1004,24 @@ export function TradeModal(props: TradeModalProps) {
                 <div>
                   <div className="text-[10px] uppercase text-slate-500">Est. Value</div>
                   <div className="font-mono font-semibold text-cyan-300">
-                    {(lpPnl.currentValue / 1_000_000).toFixed(2)} {clusterConfig.collateralSymbol}
+                    {lpSummary.estTotalValueUsdc.toFixed(2)} {clusterConfig.collateralSymbol}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase text-slate-500">Entry Surplus</div>
+                  <div className="text-[10px] uppercase text-slate-500">Unclaimed dC_t</div>
                   <div className="font-mono font-semibold text-emerald-300">
-                    {position.lpExcessYes.toFixed(2)}Y / {position.lpExcessNo.toFixed(2)}N
+                    {pendingResYes.toFixed(2)}Y / {pendingResNo.toFixed(2)}N
                   </div>
                 </div>
+              </div>
+            )}
+
+            {resolved && position && position.lpSharesBnStr !== "0" && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2 text-[11px] text-slate-300">
+                Market resolved — remaining pool reserves accrued into{" "}
+                <code className="text-cyan-300">dC_t</code> residuals. Claim your
+                residuals below, then redeem winning tokens in{" "}
+                <strong>Resolve &amp; Claim</strong>.
               </div>
             )}
 
@@ -818,7 +1042,14 @@ export function TradeModal(props: TradeModalProps) {
               </button>
               <button
                 type="button"
-                disabled={busy || !client || !position || position.lpSharesBnStr === "0" || resolved}
+                disabled={
+                  busy ||
+                  !client ||
+                  collateralMismatch ||
+                  !position ||
+                  position.lpSharesBnStr === "0" ||
+                  resolved
+                }
                 onClick={handleWithdrawAllLp}
                 className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/20 disabled:opacity-40"
               >
@@ -890,7 +1121,12 @@ export function TradeModal(props: TradeModalProps) {
                 )}
                 <button
                   type="button"
-                  disabled={busy || !client || (position !== null && winningBal <= 0)}
+                  disabled={
+                    busy ||
+                    !client ||
+                    collateralMismatch ||
+                    (position !== null && winningBal <= 0)
+                  }
                   onClick={handleClaimWinnings}
                   className="mt-2.5 w-full rounded-xl bg-emerald-400 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
                 >
@@ -908,7 +1144,13 @@ export function TradeModal(props: TradeModalProps) {
                 <div className="font-semibold text-amber-200">
                   Market Expired — Ready for Oracle Settlement
                 </div>
-                {market.isResolverAuthority && viaResolver ? (
+                {market.isGroupLeg ? (
+                  <p className="text-slate-300">
+                    This market is attached to a multi-outcome{" "}
+                    <code className="text-cyan-300">GroupMarket</code> and must
+                    cascade-resolve via <code className="text-cyan-300">resolveGroupLeg</code>.
+                  </p>
+                ) : market.isResolverAuthority && viaResolver ? (
                   <button
                     type="button"
                     disabled={busy}
@@ -928,7 +1170,7 @@ export function TradeModal(props: TradeModalProps) {
                           <strong className="text-emerald-300">
                             {market.impliedWinnerNow.toUpperCase()}
                           </strong>
-                          .
+                          {!market.oracleQuorumMet ? " (low oracle quorum — verify before signing)" : ""}.
                         </>
                       )}
                     </p>
@@ -1009,6 +1251,7 @@ export function TradeModal(props: TradeModalProps) {
                   disabled={
                     busy ||
                     !client ||
+                    collateralMismatch ||
                     redeemMicro <= 0 ||
                     (position !== null && redeemMicro > maxRedeemableRaw)
                   }
@@ -1018,6 +1261,13 @@ export function TradeModal(props: TradeModalProps) {
                   Redeem Pair
                 </button>
               </div>
+              {position !== null && redeemMicro > maxRedeemableRaw && (
+                <div className="mt-1.5 text-[11px] text-slate-400">
+                  {maxRedeemableRaw === 0
+                    ? "You hold 0 redeemable YES+NO pairs in this market."
+                    : `Exceeds your ${formatMicroFloor(maxRedeemableRaw)} redeemable YES+NO pairs.`}
+                </div>
+              )}
             </div>
           </div>
         )}

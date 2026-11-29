@@ -152,3 +152,49 @@ test("parseOracleMarketName supports -USD and /USDC suffixes and formatStrikeUsd
     }),
   );
 });
+
+test("parseOracleMarketName parses English comparators safely without false positives", () => {
+  const solVault = parseOracleMarketName("Will SOL close above $322 on Nov 29, 2026?", 1796230472);
+  assert.ok(solVault);
+  assert.equal(solVault.asset, "SOL");
+  assert.equal(solVault.operator, ">");
+  assert.equal(solVault.strike, 322);
+
+  const cgMarket = parseOracleMarketName(
+    "SOL above $70 at 2026-11-30 12:00 UTC? (CoinGecko)",
+    1796040002,
+  );
+  assert.ok(cgMarket);
+  assert.equal(cgMarket.asset, "SOL");
+  assert.equal(cgMarket.operator, ">");
+  assert.equal(cgMarket.strike, 70);
+
+  const btcK = parseOracleMarketName("Will BTC close above $100k on Dec 31, 2026?", 1798761599);
+  assert.ok(btcK);
+  assert.equal(btcK.asset, "BTC");
+  assert.equal(btcK.operator, ">");
+  assert.equal(btcK.strike, 100000);
+
+  const ethBelow = parseOracleMarketName("PriceCall: ETH below 1800 @ 2026-11-25T03:50:09Z", 1795578609);
+  assert.ok(ethBelow);
+  assert.equal(ethBelow.asset, "ETH");
+  assert.equal(ethBelow.operator, "<");
+  assert.equal(ethBelow.strike, 1800);
+
+  const atOrAbove = parseOracleMarketName("Will JUP trade at or above $0.25 by EOD?", 1796000000);
+  assert.ok(atOrAbove);
+  assert.equal(atOrAbove.asset, "JUP");
+  assert.equal(atOrAbove.operator, ">=");
+  assert.equal(atOrAbove.strike, 0.25);
+
+  // Reject non-USD-spot phrases
+  assert.equal(
+    parseOracleMarketName("Will Solana chain fees be above $1.53B in November 2026?", 1796083195),
+    null,
+  );
+  assert.equal(
+    parseOracleMarketName("Will $JUP Clout be 34+ at 30 Nov 13:18 UTC?", 1796044680),
+    null,
+  );
+  assert.equal(parseOracleMarketName("SOL above 5% today?", 1796044680), null);
+});

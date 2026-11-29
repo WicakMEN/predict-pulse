@@ -1,0 +1,345 @@
+import { useMemo, useState } from "react";
+import { solscanTxUrl, type PmAmmClient, type SwapDirection } from "@pm-amm/sdk";
+import { PublicKey } from "@solana/web3.js";
+import { ArrowDownRight, ArrowUpRight, Flame, Share2, SlidersHorizontal, Zap } from "lucide-react";
+import { ORACLE_FEEDS, formatCountdown, marketState, minOutput, parseMicroUnits, quoteSwapFromState, type ClusterConfig } from "@predict-pulse/shared";
+import {
+  fetchSingleMarketAccount,
+  formatOnChainError,
+  type PulseMarketView,
+} from "../lib/market-client";
+import {
+  buildShareToXUrl,
+  computeMarketTimeProgressPct,
+  estimateMarketBetPreview,
+  formatHumanMarketQuestion,
+  getOutcomeDirectionLabels,
+  type UiViewMode,
+} from "../lib/ux-helpers";
+import { formatUsd } from "./OracleTickerStrip";
+
+interface FeaturedRoundCardProps {
+  market: PulseMarketView;
+  client: PmAmmClient | null;
+  readClient: PmAmmClient;
+  collateralBalance: number | null;
+  solBalance: number | null;
+  clusterConfig: ClusterConfig;
+  nowSecs: number;
+  viewMode: UiViewMode;
+  onOpenModal: (
+    market: PulseMarketView,
+    direction: SwapDirection,
+    amountStr: string,
+  ) => void;
+  onSuccess: () => Promise<void>;
+  onNotify: (kind: "success" | "error" | "info", msg: string, txSig?: string) => void;
+}
+
+const PRESET_AMOUNTS = ["1", "5", "10", "25"];
+
+export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
+  const {
+    market,
+    client,
+    readClient,
+    collateralBalance,
+    solBalance,
+    clusterConfig,
+    nowSecs,
+    viewMode,
+    onOpenModal,
+    onSuccess,
+    onNotify,
+  } = props;
+
+  const [betAmountStr, setBetAmountStr] = useState("5");
+  const [busyDir, setBusyDir] = useState<"usdcToYes" | "usdcToNo" | null>(null);
+  const [lastCall, setLastCall] = useState<{
+    marketPda: string;
+    question: string;
+    sideLabel: string;
+    amountStr: string;
+    estPayout: string;
+    multiplier: string;
+    txSig: string;
+  } | null>(null);
+
+  const spec = market.oracleSpec;
+  const secondsLeft = Math.max(0, market.endTs - nowSecs);
+  const question = formatHumanMarketQuestion(spec, market.name);
+  const labels = getOutcomeDirectionLabels(spec);
+  const betNum = Number(betAmountStr);
+  const progressPct = computeMarketTimeProgressPct(market.startTs, market.endTs, nowSecs);
+  const yesPct = Math.max(0, Math.min(100, market.state.price * 100));
+
+  const yesPreview = useMemo(
+    () => estimateMarketBetPreview(market, "usdcToYes", betNum, nowSecs),
+    [market, betNum, nowSecs],
+  );
+  const noPreview = useMemo(
+    () => estimateMarketBetPreview(market, "usdcToNo", betNum, nowSecs),
+    [market, betNum, nowSecs],
+  );
+
+  const canInstantDevnetSwap =
+    !clusterConfig.isMainnet &&
+    client !== null &&
+    (solBalance === null || solBalance >= 0.001) &&
+    Number.isFinite(betNum) &&
+    betNum > 0 &&
+    (collateralBalance === null || betNum <= collateralBalance);
+
+  const handleQuickAction = async (dir: "usdcToYes" | "usdcToNo") => {
+    const preview = dir === "usdcToYes" ? yesPreview : noPreview;
+    if (!canInstantDevnetSwap || !client || !preview) {
+      onOpenModal(market, dir, betAmountStr);
+      return;
+    }
+
+    const amountMicro = parseMicroUnits(betAmountStr, 6);
+    if (amountMicro <= 0) {
+      onOpenModal(market, dir, betAmountStr);
+      return;
+    }
+
+    setBusyDir(dir);
+    try {
+      const freshAcc = await fetchSingleMarketAccount(readClient, market.marketPda);
+      if (!freshAcc) {
+        onOpenModal(market, dir, betAmountStr);
+        return;
+      }
+      const freshNow = Math.floor(Date.now() / 1000);
+      const freshState = marketState(freshAcc, freshNow);
+      const quote = quoteSwapFromState(freshState, dir, amountMicro);
+      if (quote.out <= 0) {
+        onNotify("error", "Quote returned 0 output — adjust stake or open Trade modal.");
+        return;
+      }
+      const sig = await client.send.swap(
+        new PublicKey(market.marketPda),
+        dir,
+        amountMicro,
+        minOutput(quote, 100),
+      );
+      const sideLabel = dir === "usdcToYes" ? labels.yesAction : labels.noAction;
+      setLastCall({
+        marketPda: market.marketPda,
+        question,
+        sideLabel,
+        amountStr: `${betAmountStr} ${clusterConfig.collateralSymbol}`,
+        estPayout: `${(quote.out / 1_000_000).toFixed(2)} ${clusterConfig.collateralSymbol}`,
+        multiplier: `${(quote.out / 1_000_000 / betNum).toFixed(2)}x`,
+        txSig: sig,
+      });
+      onNotify("success", `${sideLabel} placed on ${spec?.asset ?? "market"}!`, sig);
+      await onSuccess();
+    } catch (err) {
+      onNotify("error", `Quick bet failed: ${formatOnChainError(err)}`);
+    } finally {
+      setBusyDir(null);
+    }
+  };
+
+  const accent = spec ? ORACLE_FEEDS[spec.asset].accentColor : "#34d399";
+  const shareUrl =
+    lastCall && lastCall.marketPda === market.marketPda
+      ? buildShareToXUrl({
+          kind: "call",
+          question: lastCall.question,
+          sideLabel: lastCall.sideLabel,
+          amountUsdc: lastCall.amountStr,
+          payoutUsdc: lastCall.estPayout,
+          multiplier: lastCall.multiplier,
+          appUrl: typeof window !== "undefined" ? window.location.origin : undefined,
+        })
+      : null;
+
+  return (
+    <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#0e1a29] via-[#0a1320] to-[#080d16] p-4 shadow-xl shadow-emerald-950/20">
+      {/* Header strip */}
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/30">
+            <Flame className="h-3 w-3" /> Hot Round
+          </span>
+          {spec && (
+            <span
+              className="rounded-md px-2 py-0.5 text-[11px] font-bold text-slate-950"
+              style={{ backgroundColor: accent }}
+            >
+              {spec.asset} • {spec.windowLabel}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300 tabular-nums">
+            {formatCountdown(secondsLeft)} left
+          </span>
+          <button
+            type="button"
+            onClick={() => onOpenModal(market, "usdcToYes", betAmountStr)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white"
+            title="Open full Trade / LP view"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            Details
+          </button>
+        </div>
+      </div>
+
+      {/* Question + Live Price */}
+      <h2 className="text-base font-bold leading-snug text-white sm:text-lg">
+        {question}
+      </h2>
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+        {spec && market.spotPrice !== null && (
+          <span>
+            Live {spec.asset}:{" "}
+            <strong className="font-mono text-white">
+              {formatUsd(spec.asset, market.spotPrice)}
+            </strong>{" "}
+            <span
+              className={
+                market.impliedWinnerNow === "yes" ? "text-emerald-400" : "text-rose-400"
+              }
+            >
+              ({market.impliedWinnerNow === "yes" ? "Winning YES" : "Winning NO"})
+            </span>
+          </span>
+        )}
+        <span className="text-slate-500">•</span>
+        <span className="tabular-nums text-slate-400">
+          Pool TVL {market.poolValueUsdc.toFixed(1)} {clusterConfig.collateralSymbol}
+        </span>
+        {viewMode === "pro" && (
+          <span className="font-mono text-[11px] text-cyan-300">
+            Odds {yesPct.toFixed(0)}% / {(100 - yesPct).toFixed(0)}%
+          </span>
+        )}
+      </div>
+
+      {/* Time progress bar */}
+      <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-slate-800">
+        <div
+          className={`h-full transition-all duration-500 ${
+            secondsLeft <= 120
+              ? "bg-gradient-to-r from-amber-400 to-rose-400"
+              : "bg-gradient-to-r from-emerald-400 to-cyan-400"
+          }`}
+          style={{ width: `${Math.max(4, 100 - progressPct)}%` }}
+        />
+      </div>
+
+      {/* Stake presets */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-slate-400">
+          Quick Stake ({clusterConfig.collateralSymbol})
+        </span>
+        <div className="flex gap-1.5">
+          {PRESET_AMOUNTS.map((amt) => (
+            <button
+              key={amt}
+              type="button"
+              onClick={() => setBetAmountStr(amt)}
+              className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition-all ${
+                betAmountStr === amt
+                  ? "bg-emerald-500 text-slate-950 shadow-sm"
+                  : "bg-slate-900 text-slate-300 ring-1 ring-slate-700 hover:bg-slate-800"
+              }`}
+            >
+              ${amt}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 1-Tap Outcome Buttons */}
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button
+          type="button"
+          disabled={busyDir !== null}
+          onClick={() => void handleQuickAction("usdcToYes")}
+          className="flex items-center justify-between rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 text-left transition-all hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-50"
+        >
+          <div>
+            <div className="flex items-center gap-1 text-xs font-bold">
+              {labels.isBullishYes ? (
+                <ArrowUpRight className="h-4 w-4" />
+              ) : (
+                <ArrowDownRight className="h-4 w-4" />
+              )}
+              {busyDir === "usdcToYes" ? "Placing..." : labels.yesAction}
+            </div>
+            <div className="text-[11px] opacity-85 tabular-nums">
+              {yesPreview
+                ? `Win ~${yesPreview.outTokens.toFixed(2)} ${clusterConfig.collateralSymbol}`
+                : `Pool ${yesPct.toFixed(0)}%`}
+            </div>
+          </div>
+          <span className="rounded-lg bg-black/25 px-2 py-0.5 font-mono text-xs font-bold tabular-nums">
+            {yesPreview ? `${yesPreview.multiplier.toFixed(2)}x` : <Zap className="h-3.5 w-3.5" />}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busyDir !== null}
+          onClick={() => void handleQuickAction("usdcToNo")}
+          className="flex items-center justify-between rounded-xl border border-rose-400/40 bg-rose-500/15 px-3.5 py-2.5 text-left transition-all hover:bg-rose-500 hover:text-white disabled:opacity-50"
+        >
+          <div>
+            <div className="flex items-center gap-1 text-xs font-bold">
+              {labels.isBullishYes ? (
+                <ArrowDownRight className="h-4 w-4" />
+              ) : (
+                <ArrowUpRight className="h-4 w-4" />
+              )}
+              {busyDir === "usdcToNo" ? "Placing..." : labels.noAction}
+            </div>
+            <div className="text-[11px] opacity-85 tabular-nums">
+              {noPreview
+                ? `Win ~${noPreview.outTokens.toFixed(2)} ${clusterConfig.collateralSymbol}`
+                : `Pool ${(100 - yesPct).toFixed(0)}%`}
+            </div>
+          </div>
+          <span className="rounded-lg bg-black/25 px-2 py-0.5 font-mono text-xs font-bold tabular-nums">
+            {noPreview ? `${noPreview.multiplier.toFixed(2)}x` : <Zap className="h-3.5 w-3.5" />}
+          </span>
+        </button>
+      </div>
+
+      {/* Footer note / Share celebration */}
+      {shareUrl && lastCall ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs">
+          <div className="text-emerald-200">
+            Bet live!{" "}
+            <a
+              href={solscanTxUrl(lastCall.txSig, clusterConfig.cluster)}
+              target="_blank"
+              rel="noreferrer"
+              className="underline"
+            >
+              Solscan Tx
+            </a>
+          </div>
+          <a
+            href={shareUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-slate-200"
+          >
+            <Share2 className="h-3 w-3" /> Share Call on X
+          </a>
+        </div>
+      ) : (
+        <div className="mt-2.5 text-[11px] text-slate-400">
+          {canInstantDevnetSwap
+            ? `1-Tap instant order enabled (${clusterConfig.collateralSymbol} ready, 2% fee included).`
+            : "Click UP / DOWN to preview exact pm-AMM payout and confirm in 1 click."}
+        </div>
+      )}
+    </div>
+  );
+}

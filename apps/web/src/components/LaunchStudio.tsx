@@ -104,23 +104,50 @@ export function LaunchStudio(props: LaunchStudioProps) {
     });
   }, [spot, strike, operator, durationSecs, asset]);
 
-  const previewName = useMemo(() => {
-    if (!Number.isFinite(strike) || strike <= 0) return "Enter a valid strike price";
+  const preview = useMemo(() => {
+    if (!Number.isFinite(strike) || strike <= 0) {
+      return { name: null as string | null, error: "Enter a valid positive strike price" };
+    }
     try {
       const endTs =
         Math.floor(Date.now() / 1000) +
         (mode === "vault" ? commitDurationSecs + durationSecs : durationSecs);
-      return formatPulseMarketName({
-        asset,
-        operator,
-        strike,
-        durationSecs,
-        endTs,
-      });
+      return {
+        name: formatPulseMarketName({
+          asset,
+          operator,
+          strike,
+          durationSecs,
+          endTs,
+        }),
+        error: null as string | null,
+      };
     } catch (err) {
-      return err instanceof Error ? err.message : "Invalid name";
+      return {
+        name: null as string | null,
+        error: err instanceof Error ? err.message : "Invalid market name",
+      };
     }
   }, [asset, operator, strike, durationSecs, commitDurationSecs, mode]);
+
+  const depositUsdcNum = Number(depositUsdcStr);
+  const minTotalNum = Number(minTotalStr);
+  const walletDepositExceeds =
+    mode === "market" &&
+    authorityMode === "wallet" &&
+    collateralBalance !== null &&
+    Number.isFinite(depositUsdcNum) &&
+    depositUsdcNum > collateralBalance;
+  const invalidAmount =
+    mode === "market"
+      ? !Number.isFinite(depositUsdcNum) || depositUsdcNum < 1
+      : !Number.isFinite(minTotalNum) || minTotalNum < 1;
+  const minWalletSol = mode === "market" ? 0.04 : 0.02;
+  const walletMissingSol =
+    authorityMode === "wallet" &&
+    !clusterConfig.isMainnet &&
+    solBalance !== null &&
+    solBalance < minWalletSol;
 
   const applyOffset = (pct: number) => {
     if (spot <= 0) return;
@@ -136,19 +163,19 @@ export function LaunchStudio(props: LaunchStudioProps) {
       return;
     }
 
-    const freshEndTs =
-      Math.floor(Date.now() / 1000) +
-      (mode === "vault" ? commitDurationSecs + durationSecs : durationSecs);
-    const freshName = formatPulseMarketName({
-      asset,
-      operator,
-      strike,
-      durationSecs,
-      endTs: freshEndTs,
-    });
-
     setBusy(true);
     try {
+      const freshEndTs =
+        Math.floor(Date.now() / 1000) +
+        (mode === "vault" ? commitDurationSecs + durationSecs : durationSecs);
+      const freshName = formatPulseMarketName({
+        asset,
+        operator,
+        strike,
+        durationSecs,
+        endTs: freshEndTs,
+      });
+
       if (mode === "market") {
         const depositUsdc = Number(depositUsdcStr);
         if (!Number.isFinite(depositUsdc) || depositUsdc < 1) {
@@ -509,9 +536,19 @@ export function LaunchStudio(props: LaunchStudioProps) {
         </div>
 
         {/* Preview Strip */}
-        <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5 text-xs">
+        <div
+          className={`rounded-xl border p-3.5 text-xs ${
+            preview.error
+              ? "border-rose-500/30 bg-rose-500/10"
+              : "border-emerald-500/20 bg-emerald-500/5"
+          }`}
+        >
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+            <span
+              className={`inline-flex items-center gap-1 font-semibold ${
+                preview.error ? "text-rose-300" : "text-emerald-300"
+              }`}
+            >
               <Sparkles className="h-3.5 w-3.5" /> On-Chain Market Preview
             </span>
             {mode === "market" && (
@@ -521,7 +558,13 @@ export function LaunchStudio(props: LaunchStudioProps) {
               </span>
             )}
           </div>
-          <div className="font-mono text-[11px] text-slate-200">{previewName}</div>
+          <div
+            className={`font-mono text-[11px] ${
+              preview.error ? "text-rose-200" : "text-slate-200"
+            }`}
+          >
+            {preview.name ?? preview.error}
+          </div>
         </div>
 
         {authorityMode === "wallet" && !client && (
@@ -531,12 +574,29 @@ export function LaunchStudio(props: LaunchStudioProps) {
           </div>
         )}
 
+        {walletMissingSol && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+            Active wallet has {(solBalance ?? 0).toFixed(4)} SOL (needs ~{minWalletSol}{" "}
+            SOL for rent). Fund devnet SOL via{" "}
+            <a
+              href="https://faucet.solana.com"
+              target="_blank"
+              rel="noreferrer"
+              className="font-mono underline hover:text-white"
+            >
+              faucet.solana.com
+            </a>{" "}
+            or switch to Extension wallet.
+          </div>
+        )}
+
         <button
           type="button"
           disabled={
             busy ||
-            !Number.isFinite(strike) ||
-            strike <= 0 ||
+            preview.error !== null ||
+            invalidAmount ||
+            walletDepositExceeds ||
             (authorityMode === "wallet" && !client) ||
             (authorityMode === "keeper" && !keeperReady)
           }

@@ -288,8 +288,8 @@ export function createResolverApp(deps: {
         });
         return;
       }
-      if (!Number.isFinite(minTotalUsdc) || minTotalUsdc < 1) {
-        res.status(400).json({ ok: false, error: "minTotalUsdc must be >= 1" });
+      if (!Number.isFinite(minTotalUsdc) || minTotalUsdc < 1 || minTotalUsdc > 1_000_000) {
+        res.status(400).json({ ok: false, error: "minTotalUsdc must be between 1 and 1,000,000" });
         return;
       }
 

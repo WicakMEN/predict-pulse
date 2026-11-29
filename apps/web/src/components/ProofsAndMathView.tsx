@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { solscanAccountUrl, solscanTxUrl } from "@pm-amm/sdk";
 import { CheckCircle2, Cpu, ExternalLink, FileCheck2, Shield } from "lucide-react";
 import {
@@ -15,12 +16,15 @@ interface ProofsAndMathViewProps {
   onOpenMarketByPda?: (marketPda: string) => void;
 }
 
+const SETTLED_PAGE_SIZE = 20;
+
 export function ProofsAndMathView({
   resolutions,
   markets,
   clusterConfig,
   onOpenMarketByPda,
 }: ProofsAndMathViewProps) {
+  const [visibleSettledCount, setVisibleSettledCount] = useState(SETTLED_PAGE_SIZE);
   const proofPdaSet = new Set(resolutions.map((r) => r.marketPda));
   const settledOnChainOracleMarkets = markets.filter(
     (m) =>
@@ -29,6 +33,7 @@ export function ProofsAndMathView({
       m.oracleSpec !== null &&
       !proofPdaSet.has(m.marketPda),
   );
+  const visibleSettledMarkets = settledOnChainOracleMarkets.slice(0, visibleSettledCount);
   const totalSettledCount = resolutions.length + settledOnChainOracleMarkets.length;
 
   return (
@@ -231,7 +236,7 @@ export function ProofsAndMathView({
               </div>
             ))}
 
-            {settledOnChainOracleMarkets.map((m) => (
+            {visibleSettledMarkets.map((m) => (
               <div
                 key={m.marketPda}
                 className="rounded-xl border border-slate-800/90 bg-slate-950/50 p-4 text-xs"
@@ -300,6 +305,20 @@ export function ProofsAndMathView({
                 )}
               </div>
             ))}
+            {settledOnChainOracleMarkets.length > visibleSettledMarkets.length && (
+              <div className="pt-2 text-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setVisibleSettledCount((prev) => prev + SETTLED_PAGE_SIZE)
+                  }
+                  className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                >
+                  Show More Settled Markets ({visibleSettledMarkets.length} of{" "}
+                  {settledOnChainOracleMarkets.length})
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

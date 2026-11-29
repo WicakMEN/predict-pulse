@@ -8,6 +8,7 @@ import { BN } from "@anchor-lang/core";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import type { CommitmentVaultAccount, MarketAccount, PmAmmClient } from "@pm-amm/sdk";
 import {
+  DEVNET_USDC_MINT_STR,
   ORACLE_ASSET_LIST,
   computeOracleConsensus,
   type OracleConsensusResult,
@@ -88,6 +89,7 @@ function makeMockMarket(params: {
   endTs: number;
   resolved?: boolean;
   winningSide?: number;
+  collateralMint?: PublicKey;
 }): { publicKey: PublicKey; account: MarketAccount } {
   const lZero = 500_000;
   const lEff = lZero * Math.sqrt(Math.max(params.endTs - Math.floor(Date.now() / 1000), 1));
@@ -103,7 +105,7 @@ function makeMockMarket(params: {
     account: {
       authority: params.authority,
       marketId: new BN(1),
-      collateralMint: PublicKey.default,
+      collateralMint: params.collateralMint ?? new PublicKey(DEVNET_USDC_MINT_STR),
       yesMint: PublicKey.default,
       noMint: PublicKey.default,
       vault: PublicKey.default,
@@ -152,7 +154,7 @@ function makeMockVault(params: {
     account: {
       authority: params.authority,
       vaultId: new BN(99),
-      collateralMint: PublicKey.default,
+      collateralMint: new PublicKey(DEVNET_USDC_MINT_STR),
       name: nameBytes,
       commitEndTs: new BN(params.commitEndTs),
       marketEndTs: new BN(params.marketEndTs),
@@ -547,6 +549,13 @@ test("PulseKeeper.seedBalancedPulseMarkets and listMarkets(includeOracle) handle
       name: "SOL>=70.00 by 2026-12-04",
       endTs: now + 1800,
     });
+    const foreignMintMarket = makeMockMarket({
+      pda: Keypair.generate().publicKey,
+      authority: other,
+      name: "ETH>=1800.00 by 2026-12-04",
+      endTs: now + 1800,
+      collateralMint: Keypair.generate().publicKey,
+    });
     const unrelatedMarket = makeMockMarket({
       pda: Keypair.generate().publicKey,
       authority: other,
@@ -556,7 +565,7 @@ test("PulseKeeper.seedBalancedPulseMarkets and listMarkets(includeOracle) handle
 
     const client = makeMockClient({
       resolverPubkey: resolver,
-      markets: [oracleMarket, unrelatedMarket],
+      markets: [oracleMarket, foreignMintMarket, unrelatedMarket],
       onCreateMarket: (input) => {
         createdNames.push(input.name);
         return {
@@ -569,7 +578,7 @@ test("PulseKeeper.seedBalancedPulseMarkets and listMarkets(includeOracle) handle
     // Override account.market.all to simulate memcmp filter returning only resolver-owned markets (0 initially)
     (client.program.account as unknown as { market: { all: (f?: unknown[]) => Promise<unknown[]> } }).market.all = async (filters?: unknown[]) => {
       if (Array.isArray(filters) && filters.length > 1) return [];
-      return [oracleMarket, unrelatedMarket];
+      return [oracleMarket, foreignMintMarket, unrelatedMarket];
     };
 
     const config = makeTestConfig(filePath);
