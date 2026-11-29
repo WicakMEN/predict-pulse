@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    color-scheme: dark;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom slim dark scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #070b12;
+}
+::-webkit-scrollbar-thumb {
+  background: #1e293b;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+/* Wallet Adapter button polish to match dark terminal */
+.wallet-adapter-button-trigger {
+  background: linear-gradient(135deg, #10b981 0%, #06b6d4 100%) !important;
+  color: #03150e !important;
+  font-weight: 600 !important;
+  font-size: 0.8125rem !important;
+  height: 36px !important;
+  padding: 0 14px !important;
+  border-radius: 0.5rem !important;
+}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+*.log
+devnet-wallet.json
+resolver-wallet.json
+*.keypair.json
+apps/oracle-resolver/data/*.json
+!apps/oracle-resolver/data/.gitkeep
+.DS_Store
+Thumbs.db

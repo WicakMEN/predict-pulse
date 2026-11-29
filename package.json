@@ -1,0 +1,45 @@
+{
+  "name": "predict-pulse",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PredictPulse — Micro-Duration Crypto Prediction Markets & Crowd Liquidity Vaults on Solana pm-AMM with Verifiable Multi-Oracle Auto-Resolution",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build --workspace=@predict-pulse/shared",
+    "build:resolver": "npm run build --workspace=@predict-pulse/oracle-resolver",
+    "build:web": "npm run build --workspace=@predict-pulse/web",
+    "build": "npm run build:shared && npm run build:resolver && npm run build:web",
+    "typecheck:scripts": "tsc -p scripts/tsconfig.json --noEmit",
+    "typecheck": "npm run build:shared && npm run typecheck --workspace=@predict-pulse/shared && npm run typecheck --workspace=@predict-pulse/oracle-resolver && npm run typecheck --workspace=@predict-pulse/web && npm run typecheck:scripts",
+    "lint:shared": "npm run lint --workspace=@predict-pulse/shared",
+    "lint:resolver": "npm run lint --workspace=@predict-pulse/oracle-resolver",
+    "lint:web": "npm run lint --workspace=@predict-pulse/web",
+    "lint:scripts": "tsc -p scripts/tsconfig.json --noEmit",
+    "lint": "npm run build:shared && npm run lint:shared && npm run lint:resolver && npm run lint:web && npm run lint:scripts && node scripts/lint-hygiene.mjs",
+    "dev:resolver": "npm run dev --workspace=@predict-pulse/oracle-resolver",
+    "dev:web": "npm run dev --workspace=@predict-pulse/web",
+    "start:resolver": "npm run start --workspace=@predict-pulse/oracle-resolver",
+    "test:shared": "npm test --workspace=@predict-pulse/shared",
+    "test:resolver": "npm test --workspace=@predict-pulse/oracle-resolver",
+    "test:web": "npm test --workspace=@predict-pulse/web",
+    "test": "npm run build:shared && npm run test:shared && npm run test:resolver && npm run test:web",
+    "seed": "npm run seed --workspace=@predict-pulse/oracle-resolver",
+    "seed-vault": "npm run seed-vault --workspace=@predict-pulse/oracle-resolver",
+    "resolve-once": "npm run resolve-once --workspace=@predict-pulse/oracle-resolver",
+    "fund-check": "tsx scripts/fund-check.ts",
+    "health-check": "tsx scripts/health-check.ts"
+  },
+  "overrides": {
+    "@solana/web3.js": "^1.99.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
