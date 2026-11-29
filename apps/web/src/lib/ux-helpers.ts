@@ -368,3 +368,46 @@ export function buildShareToXUrl(params: ShareToXParams): string {
   }
   return `https://twitter.com/intent/tweet?${search.toString()}`;
 }
+
+export type UiTheme = "aurora" | "light" | "obsidian";
+
+export const UI_THEME_STORAGE_KEY = "predict_pulse_ui_theme";
+export const CURSOR_FX_STORAGE_KEY = "predict_pulse_cursor_fx";
+
+export function getSavedUiTheme(storage?: SimpleStorageLike): UiTheme {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    const val = store?.getItem(UI_THEME_STORAGE_KEY);
+    if (val === "aurora" || val === "light" || val === "obsidian") return val;
+    return "aurora";
+  } catch {
+    return "aurora";
+  }
+}
+
+export function setSavedUiTheme(theme: UiTheme, storage?: SimpleStorageLike): void {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    store?.setItem(UI_THEME_STORAGE_KEY, theme);
+  } catch {
+    // ignore storage limits
+  }
+}
+
+export function getSavedCursorFx(storage?: SimpleStorageLike): boolean {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    return store?.getItem(CURSOR_FX_STORAGE_KEY) === "off" ? false : true;
+  } catch {
+    return true;
+  }
+}
+
+export function setSavedCursorFx(enabled: boolean, storage?: SimpleStorageLike): void {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    store?.setItem(CURSOR_FX_STORAGE_KEY, enabled ? "on" : "off");
+  } catch {
+    // ignore storage limits
+  }
+}

@@ -18,7 +18,7 @@ import {
   formatStrikeUsd,
   shortenAddress,
 } from "@predict-pulse/shared";
-import type { PulseMarketView } from "../lib/market-client";
+import type { PulseMarketView, WalletMarketHolding } from "../lib/market-client";
 import {
   buildShareToXUrl,
   computeMarketTimeProgressPct,
@@ -35,6 +35,7 @@ interface MarketCardProps {
   collateralSymbol: string;
   expectedCollateralMint: string;
   viewMode: UiViewMode;
+  holding?: WalletMarketHolding | null;
   onOpenTrade: (market: PulseMarketView, initialDirection?: SwapDirection) => void;
 }
 
@@ -44,6 +45,7 @@ export function MarketCard({
   collateralSymbol,
   expectedCollateralMint,
   viewMode,
+  holding,
   onOpenTrade,
 }: MarketCardProps) {
   const secondsLeft = Math.max(0, market.endTs - nowSecs);
@@ -109,8 +111,17 @@ export function MarketCard({
         })
       : null;
 
+  const heldYes = holding?.yesBalance ?? 0;
+  const heldNo = holding?.noBalance ?? 0;
+  const claimableWinTokens =
+    resolved && winner && !foreignMint
+      ? winner === "yes"
+        ? heldYes
+        : heldNo
+      : 0;
+
   return (
-    <div className="group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111218] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-400/35 hover:bg-[#151720]">
+    <div className="pp-spotlight group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111218] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-400/35 hover:bg-[#151720]">
       <div>
         {/* Top Row: Asset + Status Badge */}
         <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -320,6 +331,21 @@ export function MarketCard({
             </button>
           </div>
 
+          {(heldYes >= 0.01 || heldNo >= 0.01) && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+              {heldYes >= 0.01 && (
+                <span className="rounded-md border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 font-mono font-semibold text-emerald-300">
+                  Holding {heldYes.toFixed(2)} YES
+                </span>
+              )}
+              {heldNo >= 0.01 && (
+                <span className="rounded-md border border-rose-400/35 bg-rose-500/10 px-2 py-0.5 font-mono font-semibold text-rose-300">
+                  Holding {heldNo.toFixed(2)} NO
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
             <span>
               Pool TVL{" "}
@@ -348,7 +374,7 @@ export function MarketCard({
           </div>
         </div>
       ) : (
-        <div className="mt-2 flex items-center justify-between border-t border-slate-800/80 pt-3">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3">
           <div className="text-[11px] text-slate-400 tabular-nums">
             <span>
               Pool TVL{" "}
@@ -382,12 +408,23 @@ export function MarketCard({
             <button
               type="button"
               onClick={() => onOpenTrade(market)}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-400/30 transition-all hover:bg-emerald-500 hover:text-slate-950"
+              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all active:scale-[0.98] ${
+                claimableWinTokens >= 0.01
+                  ? "bg-emerald-500 font-bold text-zinc-950 shadow-lg shadow-emerald-950/30 hover:bg-emerald-400"
+                  : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500 hover:text-slate-950"
+              }`}
             >
               {resolved ? (
-                <>
-                  Claim <ArrowUpRight className="h-3.5 w-3.5" />
-                </>
+                claimableWinTokens >= 0.01 ? (
+                  <>
+                    Claim +{claimableWinTokens.toFixed(2)} {collateralSymbol}{" "}
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </>
+                ) : (
+                  <>
+                    Claim <ArrowUpRight className="h-3.5 w-3.5" />
+                  </>
+                )
               ) : expired ? (
                 <>
                   Resolve <Scale className="h-3.5 w-3.5" />

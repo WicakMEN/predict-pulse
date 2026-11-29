@@ -8,7 +8,7 @@ import {
   type CommitmentVaultAccount,
   type MarketAccount,
 } from "@pm-amm/sdk";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   Connection,
   PublicKey,
@@ -904,4 +904,151 @@ export async function fetchProgramActivityStats(
   } catch {
     return programActivityCache?.key === key ? programActivityCache.stats : null;
   }
+}
+
+export interface WalletTokenBalanceEntry {
+  mint: string;
+  uiAmount: number;
+  rawAmount: number;
+}
+
+export interface WalletMarketHolding {
+  marketPda: string;
+  yesBalance: number;
+  noBalance: number;
+  yesRaw: number;
+  noRaw: number;
+}
+
+export interface UnclaimedMarketWin {
+  market: PulseMarketView;
+  side: "yes" | "no";
+  winningTokens: number;
+}
+
+export interface WalletMarketHoldingsBundle {
+  holdingsByMarket: Record<string, WalletMarketHolding>;
+  unclaimedWins: UnclaimedMarketWin[];
+  totalUnclaimedUsdc: number;
+}
+
+/**
+ * Pure reconciler matching wallet SPL token balances against market YES/NO mints
+ * so both live positions and post-resolution claimable escrow winnings surface in 1 pass.
+ */
+export function reconcileWalletHoldings(
+  tokenEntries: WalletTokenBalanceEntry[],
+  markets: PulseMarketView[],
+  mintPairsByMarket: Record<string, { yesMint: string; noMint: string }>,
+  expectedCollateralMint: string,
+): WalletMarketHoldingsBundle {
+  const balanceByMint = new Map<string, { ui: number; raw: number }>();
+  for (const entry of tokenEntries) {
+    if (entry.rawAmount <= 0 && entry.uiAmount <= 0) continue;
+    const prev = balanceByMint.get(entry.mint);
+    balanceByMint.set(entry.mint, {
+      ui: (prev?.ui ?? 0) + entry.uiAmount,
+      raw: (prev?.raw ?? 0) + entry.rawAmount,
+    });
+  }
+
+  const holdingsByMarket: Record<string, WalletMarketHolding> = {};
+  const unclaimedWins: UnclaimedMarketWin[] = [];
+  let totalUnclaimedUsdc = 0;
+
+  for (const m of markets) {
+    const pair = mintPairsByMarket[m.marketPda];
+    if (!pair) continue;
+    const yBal = balanceByMint.get(pair.yesMint);
+    const nBal = balanceByMint.get(pair.noMint);
+    if (!yBal && !nBal) continue;
+
+    const holding: WalletMarketHolding = {
+      marketPda: m.marketPda,
+      yesBalance: yBal?.ui ?? 0,
+      noBalance: nBal?.ui ?? 0,
+      yesRaw: yBal?.raw ?? 0,
+      noRaw: nBal?.raw ?? 0,
+    };
+    holdingsByMarket[m.marketPda] = holding;
+
+    if (
+      m.state.resolved &&
+      m.state.winner &&
+      m.collateralMint === expectedCollateralMint
+    ) {
+      const winAmt = m.state.winner === "yes" ? holding.yesBalance : holding.noBalance;
+      if (winAmt >= 0.000001) {
+        unclaimedWins.push({
+          market: m,
+          side: m.state.winner,
+          winningTokens: winAmt,
+        });
+        totalUnclaimedUsdc += winAmt;
+      }
+    }
+  }
+
+  unclaimedWins.sort((a, b) => b.winningTokens - a.winningTokens);
+  return { holdingsByMarket, unclaimedWins, totalUnclaimedUsdc };
+}
+
+/**
+ * Fetches all SPL tokens owned by `ownerPubkey` in ONE RPC call and reconciles
+ * active bets + claimable escrow winnings across loaded markets.
+ */
+export async function fetchWalletMarketHoldings(
+  connection: Connection,
+  readClient: PmAmmClient,
+  markets: PulseMarketView[],
+  ownerPubkey: string,
+  expectedCollateralMint: string,
+): Promise<WalletMarketHoldingsBundle> {
+  if (markets.length === 0) {
+    return { holdingsByMarket: {}, unclaimedWins: [], totalUnclaimedUsdc: 0 };
+  }
+  const ownerPk = new PublicKey(ownerPubkey);
+  const res = await connection.getParsedTokenAccountsByOwner(
+    ownerPk,
+    { programId: TOKEN_PROGRAM_ID },
+    "confirmed",
+  );
+
+  const entries: WalletTokenBalanceEntry[] = [];
+  for (const item of res.value) {
+    const data = item.account.data;
+    if (!("parsed" in data)) continue;
+    const info = (data.parsed as {
+      info?: {
+        mint?: string;
+        tokenAmount?: { amount?: string; uiAmount?: number | null };
+      };
+    })?.info;
+    if (!info?.mint || !info.tokenAmount) continue;
+    const raw = Number(info.tokenAmount.amount ?? "0");
+    const ui = Number(info.tokenAmount.uiAmount ?? 0);
+    if (raw > 0 || ui > 0) {
+      entries.push({
+        mint: info.mint,
+        rawAmount: Number.isFinite(raw) ? raw : 0,
+        uiAmount: Number.isFinite(ui) ? ui : 0,
+      });
+    }
+  }
+
+  const mintPairsByMarket: Record<string, { yesMint: string; noMint: string }> = {};
+  for (const m of markets) {
+    const pk = new PublicKey(m.marketPda);
+    mintPairsByMarket[m.marketPda] = {
+      yesMint: readClient.yesMint(pk).toBase58(),
+      noMint: readClient.noMint(pk).toBase58(),
+    };
+  }
+
+  return reconcileWalletHoldings(
+    entries,
+    markets,
+    mintPairsByMarket,
+    expectedCollateralMint,
+  );
 }

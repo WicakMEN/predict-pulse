@@ -113,29 +113,31 @@ export function WelcomeGuideModal({
       ),
     },
     {
-      badge: "Step 3 of 3 • Verifiable Oracles & Crowd Liquidity",
-      title: "Auto-Settled by Consensus, Backed by Crowd Vaults",
+      badge: "Step 3 of 3 • On-Chain Escrow Payouts & Oracles",
+      title: "Where Do Winnings Go? Safe On-Chain Escrow → 1-Tap Claim",
       description:
-        "No manual waiting. Our keeper combines on-chain Pyth, Jupiter, DeFiLlama, and CoinGecko prices, settles winners automatically, and records a SHA-256 proof.",
+        "When you bet, USDC locks in an immutable Solana program vault while your wallet holds YES/NO outcome tokens. After Multi-Oracle settlement, 1 tap burns winning tokens and returns 1.00 USDC each directly to your wallet.",
       icon: ShieldCheck,
       visual: (
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <div className="rounded-xl border border-white/[0.08] bg-zinc-950/80 p-3.5 text-xs">
-            <div className="mb-1 flex items-center gap-1.5 font-bold text-cyan-300">
-              <CheckCircle2 className="h-4 w-4" /> Autonomous Settlement
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs">
+            <div className="mb-1 flex items-center gap-1.5 font-bold text-emerald-300">
+              <CheckCircle2 className="h-4 w-4" /> Claim Winnings to Wallet
             </div>
             <p className="text-zinc-300">
-              Multi-source median rejects stale feeds (&gt;300s) and outlier spikes before
-              resolving on-chain on `@pm-amm/sdk`.
+              In Solana SPL, our oracle cannot move tokens out of your Phantom without your
+              signature. Whenever you win, a glowing{" "}
+              <strong className="text-white">Claim to Wallet</strong> banner appears at the
+              top of the dashboard to redeem immediately.
             </p>
           </div>
           <div className="rounded-xl border border-white/[0.08] bg-zinc-950/80 p-3.5 text-xs">
-            <div className="mb-1 flex items-center gap-1.5 font-bold text-emerald-300">
-              <Users className="h-4 w-4" /> Commitment Vaults
+            <div className="mb-1 flex items-center gap-1.5 font-bold text-cyan-300">
+              <Users className="h-4 w-4" /> Verifiable Oracles &amp; Vaults
             </div>
             <p className="text-zinc-300">
-              Pool liquidity with other users before launch to bootstrap new markets and
-              automatically earn pm-AMM LP fees.
+              Multi-source consensus (Pyth, Jupiter, DeFiLlama, CoinGecko) records SHA-256
+              settlement proofs on-chain, and Commitment Vaults let crowds earn LP fees.
             </p>
           </div>
         </div>

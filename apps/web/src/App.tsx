@@ -24,6 +24,8 @@ import {
   X,
 } from "lucide-react";
 import type { OracleConsensusResult, PulseAssetSymbol } from "@predict-pulse/shared";
+import { ConfettiBurst } from "./components/ConfettiBurst";
+import { CursorEffectsLayer } from "./components/CursorEffectsLayer";
 import { FeaturedRoundCard } from "./components/FeaturedRoundCard";
 import { LaunchStudio } from "./components/LaunchStudio";
 import { MarketCard } from "./components/MarketCard";
@@ -49,19 +51,28 @@ import {
   fetchProgramActivityStats,
   fetchResolverBundle,
   fetchSingleMarketAccount,
+  fetchWalletMarketHoldings,
   formatOnChainError,
   type ProgramActivityStats,
   type PulseMarketView,
   type PulseVaultView,
   type ResolutionProofView,
   type ResolverHealthView,
+  type UnclaimedMarketWin,
+  type WalletMarketHoldingsBundle,
 } from "./lib/market-client";
 import {
+  formatHumanMarketQuestion,
   getOnboardingDismissed,
+  getSavedCursorFx,
   getSavedUiMode,
+  getSavedUiTheme,
   selectFeaturedMarket,
   setOnboardingDismissed,
+  setSavedCursorFx,
   setSavedUiMode,
+  setSavedUiTheme,
+  type UiTheme,
   type UiViewMode,
 } from "./lib/ux-helpers";
 
@@ -144,15 +155,44 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
   const [activeTab, setActiveTab] = useState<MainTab>("markets");
   const [viewMode, setViewMode] = useState<UiViewMode>(() => getSavedUiMode());
+  const [uiTheme, setUiTheme] = useState<UiTheme>(() => getSavedUiTheme());
+  const [cursorFxEnabled, setCursorFxEnabled] = useState<boolean>(() => getSavedCursorFx());
   const [showGuide, setShowGuide] = useState(false);
   const [onboardingDismissed, setOnboardingHidden] = useState(() =>
     getOnboardingDismissed(),
   );
+  const [walletHoldings, setWalletHoldings] = useState<WalletMarketHoldingsBundle>({
+    holdingsByMarket: {},
+    unclaimedWins: [],
+    totalUnclaimedUsdc: 0,
+  });
+  const [claimingPda, setClaimingPda] = useState<string | null>(null);
+  const [claimConfettiKey, setClaimConfettiKey] = useState(0);
   const [launchInitialMode, setLaunchInitialMode] = useState<"market" | "vault">("market");
   const [selectedAsset, setSelectedAsset] = useState<PulseAssetSymbol | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("live");
   const [includeAllDevnet, setIncludeAllDevnet] = useState(false);
   const [visibleMarketCount, setVisibleMarketCount] = useState(MARKET_PAGE_SIZE);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = uiTheme;
+    document.documentElement.style.colorScheme = uiTheme === "light" ? "light" : "dark";
+    setSavedUiTheme(uiTheme);
+  }, [uiTheme]);
+
+  const handleCycleTheme = useCallback(() => {
+    setUiTheme((prev) =>
+      prev === "aurora" ? "light" : prev === "light" ? "obsidian" : "aurora",
+    );
+  }, []);
+
+  const handleToggleCursorFx = useCallback(() => {
+    setCursorFxEnabled((prev) => {
+      const next = !prev;
+      setSavedCursorFx(next);
+      return next;
+    });
+  }, []);
 
   const [prices, setPrices] = useState<Record<PulseAssetSymbol, OracleConsensusResult> | null>(
     null,
@@ -365,6 +405,70 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     setVisibleMarketCount(MARKET_PAGE_SIZE);
   }, [selectedAsset, statusFilter, includeAllDevnet]);
 
+  const refreshWalletHoldings = useCallback(async () => {
+    if (!activePubkey || markets.length === 0) {
+      setWalletHoldings({ holdingsByMarket: {}, unclaimedWins: [], totalUnclaimedUsdc: 0 });
+      return;
+    }
+    try {
+      const bundle = await fetchWalletMarketHoldings(
+        connection,
+        readClient,
+        markets,
+        activePubkey,
+        clusterConfig.collateralMint.toBase58(),
+      );
+      setWalletHoldings(bundle);
+    } catch {
+      // Soft fail if RPC rate-limits portfolio token scan
+    }
+  }, [activePubkey, markets, connection, readClient, clusterConfig.collateralMint]);
+
+  useEffect(() => {
+    void refreshWalletHoldings();
+  }, [refreshWalletHoldings]);
+
+  const handleQuickClaimWin = useCallback(
+    async (win: UnclaimedMarketWin) => {
+      if (!activeClient) {
+        notify("error", "Connect your wallet to claim winnings.");
+        return;
+      }
+      setClaimingPda(win.market.marketPda);
+      try {
+        const sig = await activeClient.send.claimWinnings(
+          new PublicKey(win.market.marketPda),
+        );
+        setClaimConfettiKey((k) => k + 1);
+        notify(
+          "success",
+          `Claimed +${win.winningTokens.toFixed(2)} ${clusterConfig.collateralSymbol} directly to your wallet!`,
+          sig,
+        );
+        await Promise.all([refreshData(true), refreshBalances(), refreshWalletHoldings()]);
+      } catch (err) {
+        const msg = formatOnChainError(err);
+        if (/residual|lp/i.test(msg)) {
+          notify("info", "Claim LP residuals first inside Resolve & Claim tab.");
+          setSelectedMarketFallback(win.market);
+          setSelectedMarketPda(win.market.marketPda);
+        } else {
+          notify("error", `Claim failed: ${msg}`);
+        }
+      } finally {
+        setClaimingPda(null);
+      }
+    },
+    [
+      activeClient,
+      clusterConfig.collateralSymbol,
+      notify,
+      refreshData,
+      refreshBalances,
+      refreshWalletHoldings,
+    ],
+  );
+
   const assetScopedMarkets = useMemo(() => {
     if (selectedAsset === "ALL") return markets;
     return markets.filter((m) => m.oracleSpec?.asset === selectedAsset);
@@ -475,6 +579,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
   return (
     <div className="pp-canvas-bg min-h-screen text-zinc-100">
+      <CursorEffectsLayer theme={uiTheme} enabled={cursorFxEnabled} />
+      <ConfettiBurst burstKey={claimConfettiKey} />
+
       <WalletBar
         clusterConfig={clusterConfig}
         walletMode={effectiveMode}
@@ -487,6 +594,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         lastFund={burner.lastFund}
         resolverHealth={resolverHealth}
         viaResolver={viaResolver}
+        uiTheme={uiTheme}
+        onCycleTheme={handleCycleTheme}
+        cursorFxEnabled={cursorFxEnabled}
+        onToggleCursorFx={handleToggleCursorFx}
         onRefreshBalances={refreshBalances}
         onRefillBurner={burner.refill}
         onRefillAdapter={refillAdapter}
@@ -506,7 +617,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       <main className="mx-auto max-w-7xl px-4 py-6">
         {/* Hero / Featured Hot Round */}
         {viewMode === "simple" ? (
-          <section className="mb-5 grid grid-cols-1 gap-5 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:grid-cols-12 lg:items-center">
+          <section className="pp-spotlight mb-5 grid grid-cols-1 gap-5 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:grid-cols-12 lg:items-center">
             <div className={featuredMarket ? "space-y-3 lg:col-span-6" : "space-y-3 lg:col-span-12"}>
               <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
                 <Flame className="h-3.5 w-3.5" />
@@ -604,7 +715,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             )}
           </section>
         ) : (
-          <section className="mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:flex-row lg:items-center">
+          <section className="pp-spotlight mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:flex-row lg:items-center">
             <div className="max-w-2xl">
               <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
                 <Flame className="h-3.5 w-3.5" />
@@ -678,8 +789,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               <span className="inline-flex items-center gap-1.5 text-zinc-200">
                 <ShieldCheck className="h-3.5 w-3.5 text-amber-300" />
                 <span>
-                  <strong className="text-white">3.</strong> Multi-Oracle Auto-Settles &amp;
-                  Pays 1 {clusterConfig.collateralSymbol}/win
+                  <strong className="text-white">3.</strong> Multi-Oracle Resolves → Tap{" "}
+                  <strong className="text-emerald-300">Claim</strong> to Pull 1{" "}
+                  {clusterConfig.collateralSymbol}/win
                 </span>
               </span>
             </div>
@@ -701,6 +813,61 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               </button>
             </div>
           </div>
+        )}
+
+        {/* Claimable On-Chain Escrow Winnings Banner */}
+        {walletHoldings.unclaimedWins.length > 0 && (
+          <section className="pp-animate-panel pp-spotlight mb-5 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-4 shadow-xl">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+                  <Trophy className="h-4 w-4 text-amber-300" />
+                  Winnings Ready in On-Chain Escrow (+
+                  {walletHoldings.totalUnclaimedUsdc.toFixed(2)}{" "}
+                  {clusterConfig.collateralSymbol})
+                </div>
+                <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-zinc-300">
+                  Your {clusterConfig.collateralSymbol} payout stays locked safely inside
+                  the pm-AMM program&apos;s PDA vault until you sign a 1-tap claim (burning
+                  winning YES/NO tokens for 1.00 {clusterConfig.collateralSymbol} each
+                  straight to your wallet).
+                </p>
+              </div>
+              <span className="rounded-full bg-emerald-500/20 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300 tabular-nums ring-1 ring-emerald-400/30">
+                {walletHoldings.unclaimedWins.length} claimable round
+                {walletHoldings.unclaimedWins.length > 1 ? "s" : ""}
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+              {walletHoldings.unclaimedWins.map((win) => (
+                <div
+                  key={win.market.marketPda}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#111218]/90 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-white">
+                      {formatHumanMarketQuestion(win.market.oracleSpec, win.market.name)}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] text-emerald-300 tabular-nums">
+                      Won {win.winningTokens.toFixed(2)} {win.side.toUpperCase()} → +
+                      {win.winningTokens.toFixed(2)} {clusterConfig.collateralSymbol}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={claimingPda === win.market.marketPda || !activeClient}
+                    onClick={() => void handleQuickClaimWin(win)}
+                    className="shrink-0 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-zinc-950 transition-all hover:bg-emerald-400 active:scale-[0.97] disabled:opacity-50"
+                  >
+                    {claimingPda === win.market.marketPda
+                      ? "Claiming..."
+                      : `Claim +${win.winningTokens.toFixed(2)} ${clusterConfig.collateralSymbol}`}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* Primary Navigation Tabs + Simple/Pro Toggle */}
@@ -899,6 +1066,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                       collateralSymbol={clusterConfig.collateralSymbol}
                       expectedCollateralMint={clusterConfig.collateralMint.toBase58()}
                       viewMode={viewMode}
+                      holding={walletHoldings.holdingsByMarket[m.marketPda] ?? null}
                       onOpenTrade={(mkt, initialDir) => openTradeModal(mkt, initialDir)}
                     />
                   ))}

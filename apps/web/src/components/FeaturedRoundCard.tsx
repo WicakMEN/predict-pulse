@@ -161,7 +161,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
       : null;
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14161f] p-4 shadow-2xl">
+    <div className="pp-spotlight relative overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14161f] p-4 shadow-2xl">
       <ConfettiBurst burstKey={confettiKey} />
       {/* Header strip */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">

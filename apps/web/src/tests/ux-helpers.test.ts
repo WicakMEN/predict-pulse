@@ -17,7 +17,9 @@ const {
   parseOracleMarketName,
   resolveClusterConfig,
 } = req("@predict-pulse/shared") as typeof SharedMod;
-const { buildMarketViewFromAccount } = req("../lib/market-client.ts") as typeof MarketClientMod;
+const { buildMarketViewFromAccount, reconcileWalletHoldings } = req(
+  "../lib/market-client.ts",
+) as typeof MarketClientMod;
 const {
   buildShareToXUrl,
   computeMarketTimeProgressPct,
@@ -25,9 +27,13 @@ const {
   estimateMarketBetPreview,
   formatHumanMarketQuestion,
   getOutcomeDirectionLabels,
+  getSavedCursorFx,
   getSavedUiMode,
+  getSavedUiTheme,
   selectFeaturedMarket,
+  setSavedCursorFx,
   setSavedUiMode,
+  setSavedUiTheme,
 } = req("../lib/ux-helpers.ts") as typeof UxMod;
 const { buildSparklineGeometry } = req("../lib/sparkline-math.ts") as typeof SparklineMod;
 
@@ -242,4 +248,77 @@ test("buildSparklineGeometry produces finite SVG path bounds across flat and tre
 
   const trending = buildSparklineGeometry([68, 70, 72.5, 75], 71, 320, 80);
   assert.ok(trending.lastY < trending.strikeY, "spot above strike should sit higher (smaller SVG y)");
+});
+
+test("UI theme and cursor FX storage helpers persist valid modes cleanly", () => {
+  const store = new MemoryStorage();
+  assert.equal(getSavedUiTheme(store), "aurora");
+  setSavedUiTheme("light", store);
+  assert.equal(getSavedUiTheme(store), "light");
+  setSavedUiTheme("obsidian", store);
+  assert.equal(getSavedUiTheme(store), "obsidian");
+
+  assert.equal(getSavedCursorFx(store), true);
+  setSavedCursorFx(false, store);
+  assert.equal(getSavedCursorFx(store), false);
+});
+
+test("reconcileWalletHoldings identifies claimable winning escrow tokens and ignores losers/foreign mints", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const wonMarket = makeMockMarketView({
+    name: `PULSE SOL >= $70.00 @ 15m [${now - 10}]`,
+    startTs: now - 910,
+    endTs: now - 10,
+    resolved: true,
+  });
+  wonMarket.state = {
+    ...wonMarket.state,
+    resolved: true,
+    winner: "yes",
+  };
+  const lostMarket = makeMockMarketView({
+    name: `PULSE ETH >= $1650.00 @ 15m [${now - 20}]`,
+    startTs: now - 920,
+    endTs: now - 20,
+    resolved: true,
+  });
+  lostMarket.state = {
+    ...lostMarket.state,
+    resolved: true,
+    winner: "no",
+  };
+  const liveMarket = makeMockMarketView({
+    name: `PULSE BTC >= $60000 @ 15m [${now + 600}]`,
+    startTs: now - 300,
+    endTs: now + 600,
+    resolved: false,
+  });
+
+  const wonYesMint = Keypair.generate().publicKey.toBase58();
+  const wonNoMint = Keypair.generate().publicKey.toBase58();
+  const lostYesMint = Keypair.generate().publicKey.toBase58();
+  const lostNoMint = Keypair.generate().publicKey.toBase58();
+  const liveYesMint = Keypair.generate().publicKey.toBase58();
+  const liveNoMint = Keypair.generate().publicKey.toBase58();
+
+  const bundle = reconcileWalletHoldings(
+    [
+      { mint: wonYesMint, uiAmount: 9.53, rawAmount: 9_530_000 },
+      { mint: lostYesMint, uiAmount: 4.0, rawAmount: 4_000_000 },
+      { mint: liveNoMint, uiAmount: 6.2, rawAmount: 6_200_000 },
+    ],
+    [wonMarket, lostMarket, liveMarket],
+    {
+      [wonMarket.marketPda]: { yesMint: wonYesMint, noMint: wonNoMint },
+      [lostMarket.marketPda]: { yesMint: lostYesMint, noMint: lostNoMint },
+      [liveMarket.marketPda]: { yesMint: liveYesMint, noMint: liveNoMint },
+    },
+    DEVNET_USDC_MINT_STR,
+  );
+
+  assert.equal(bundle.unclaimedWins.length, 1);
+  assert.equal(bundle.unclaimedWins[0].market.marketPda, wonMarket.marketPda);
+  assert.equal(bundle.unclaimedWins[0].side, "yes");
+  assert.equal(bundle.totalUnclaimedUsdc, 9.53);
+  assert.equal(bundle.holdingsByMarket[liveMarket.marketPda].noBalance, 6.2);
 });

@@ -9,11 +9,14 @@ import {
   ExternalLink,
   HelpCircle,
   KeyRound,
+  Moon,
+  MousePointer2,
   RefreshCw,
   RotateCcw,
   Settings2,
   ShieldCheck,
   Sparkles,
+  Sun,
   Upload,
   Wallet,
   X,
@@ -22,6 +25,7 @@ import { maskRpcUrl, shortenAddress, type ClusterConfig } from "@predict-pulse/s
 import type { BurnerStatus } from "../hooks/useBurnerWallet";
 import type { BurnerBalances, FundBurnerResult } from "../lib/burner";
 import type { ResolverHealthView } from "../lib/market-client";
+import type { UiTheme } from "../lib/ux-helpers";
 import {
   getSavedRpcOverride,
   isValidHttpUrl,
@@ -43,6 +47,10 @@ interface WalletBarProps {
   lastFund: FundBurnerResult | null;
   resolverHealth: ResolverHealthView | null;
   viaResolver: boolean;
+  uiTheme: UiTheme;
+  onCycleTheme: () => void;
+  cursorFxEnabled: boolean;
+  onToggleCursorFx: () => void;
   onRefreshBalances: () => Promise<void>;
   onRefillBurner: () => Promise<FundBurnerResult | null>;
   onRefillAdapter?: () => Promise<FundBurnerResult | null>;
@@ -66,6 +74,10 @@ export function WalletBar(props: WalletBarProps) {
     lastFund,
     resolverHealth,
     viaResolver,
+    uiTheme,
+    onCycleTheme,
+    cursorFxEnabled,
+    onToggleCursorFx,
     onRefreshBalances,
     onRefillBurner,
     onRefillAdapter,
@@ -223,14 +235,49 @@ export function WalletBar(props: WalletBarProps) {
             </div>
           </div>
 
-          {/* Wallet & Guide Controls */}
+          {/* Wallet, Theme & Guide Controls */}
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onCycleTheme}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-cyan-400/40 hover:text-white active:scale-[0.98]"
+              title="Switch theme: Aurora (Luminous) -> Daylight (Light) -> Obsidian (Dark)"
+            >
+              {uiTheme === "light" ? (
+                <Sun className="h-3.5 w-3.5 text-amber-400" />
+              ) : uiTheme === "obsidian" ? (
+                <Moon className="h-3.5 w-3.5 text-cyan-300" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+              )}
+              <span className="capitalize">
+                {uiTheme === "light"
+                  ? "Daylight"
+                  : uiTheme === "obsidian"
+                    ? "Obsidian"
+                    : "Aurora"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleCursorFx}
+              className={`hidden sm:inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all active:scale-[0.98] ${
+                cursorFxEnabled
+                  ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                  : "border-white/[0.1] bg-zinc-900/90 text-zinc-400 hover:text-white"
+              }`}
+              title="Toggle cursor sparkle & spotlight animation"
+            >
+              <MousePointer2 className="h-3.5 w-3.5" />
+            </button>
+
             {onOpenGuide && (
               <button
                 type="button"
                 onClick={onOpenGuide}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-emerald-400/40 hover:text-white active:scale-[0.98]"
-                title="How to Play & Real USDC Guide"
+                title="How to Play & Real USDC Escrow Guide"
               >
                 <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
                 <span>Guide</span>
