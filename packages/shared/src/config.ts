@@ -26,6 +26,20 @@ export const PROTOCOL_LIMITS = {
   SWAP_FEE_BPS: 200,
 } as const;
 
+/**
+ * Adds a clock-drift & block-confirmation buffer for near-minimum durations
+ * (e.g. 300s -> 325s) because `@pm-amm/sdk` sets `endTs = floor(Date.now()/1000) + durationSecs`
+ * client-side while the on-chain program checks `endTs - clock.unix_timestamp >= 300`.
+ */
+export function safeMarketDurationSecs(
+  requestedSecs: number,
+  clockSkewBufferSecs = 25,
+): number {
+  const floored = Math.floor(requestedSecs);
+  const safeMin = PROTOCOL_LIMITS.MIN_MARKET_DURATION_SECS + clockSkewBufferSecs;
+  return floored < safeMin ? safeMin : floored;
+}
+
 export interface ClusterConfig {
   cluster: SolanaCluster;
   rpcUrl: string;

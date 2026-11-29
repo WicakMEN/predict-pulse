@@ -3,7 +3,6 @@ import {
   PmAmmClient,
   decodeName,
   i80f48ToNumber,
-  mapAnchorError,
   poolValue,
   solscanAccountUrl,
   type CommitmentVaultAccount,
@@ -24,6 +23,7 @@ import {
   computeDigitalOptionBps,
   computeOracleConsensus,
   evaluateOracleOutcome,
+  extractAnchorErrorMessage,
   fetchCoinGeckoPrices,
   fetchDeFiLlamaPrices,
   fetchJupiterV3Prices,
@@ -169,11 +169,10 @@ export function createWalletAdapterClient(
 }
 
 export function formatOnChainError(err: unknown): string {
-  const mapped = mapAnchorError(err);
-  if (mapped) {
-    return `${mapped.name} (#${mapped.code})${mapped.msg ? `: ${mapped.msg}` : ""}`;
+  const msg = extractAnchorErrorMessage(err);
+  if (/^[A-Za-z0-9_]+ \(#\d+\)/.test(msg)) {
+    return msg;
   }
-  const msg = err instanceof Error ? err.message : String(err);
   if (/User rejected|cancelled|declined/i.test(msg)) {
     return "Transaction cancelled in wallet.";
   }

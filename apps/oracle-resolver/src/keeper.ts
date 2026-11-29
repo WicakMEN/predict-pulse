@@ -22,6 +22,7 @@ import {
   marketState,
   parseOracleMarketName,
   roundStrikeForAsset,
+  safeMarketDurationSecs,
   selectOracleScopedMarkets,
   vaultState,
   type MarketState,
@@ -378,7 +379,8 @@ export class PulseKeeper {
     }
 
     const nowSecs = Math.floor(Date.now() / 1000);
-    const estimatedEndTs = nowSecs + Math.floor(input.durationSecs);
+    const effectiveDurationSecs = safeMarketDurationSecs(input.durationSecs);
+    const estimatedEndTs = nowSecs + effectiveDurationSecs;
     const name = formatPulseMarketName({
       asset: input.asset,
       operator: input.operator,
@@ -391,7 +393,7 @@ export class PulseKeeper {
       spot: consensus.consensusPrice,
       strike: input.strike,
       operator: input.operator,
-      durationSecs: input.durationSecs,
+      durationSecs: effectiveDurationSecs,
       annualVol: ORACLE_FEEDS[input.asset].defaultAnnualVol,
     });
 
@@ -402,7 +404,7 @@ export class PulseKeeper {
 
     const created = await this.client.send.createMarket({
       name,
-      durationSecs: Math.floor(input.durationSecs),
+      durationSecs: effectiveDurationSecs,
       initialPriceBps,
       depositUsdc,
       collateralMint: this.config.clusterConfig.collateralMint,

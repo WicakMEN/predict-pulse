@@ -318,3 +318,15 @@ test("quoteSwapFromState matches quoteSwap on live market states", async () => {
   assert.equal(q2.out, q1.out);
   assert.equal(q2.fee, q1.fee);
 });
+
+test("extractAnchorErrorMessage recovers real Anchor error from SendTransactionError logs", async () => {
+  const { extractAnchorErrorMessage } = await import("../pm-amm-helpers.js");
+  const syntheticErr = Object.assign(new Error("Unknown action 'undefined'"), {
+    transactionLogs: [
+      "Program GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y invoke [1]",
+      "Program log: AnchorError thrown in programs/pm_amm/src/instructions/initialize_market.rs:117. Error Code: InvalidDuration. Error Number: 6012. Error Message: Invalid duration.",
+    ],
+  });
+  const msg = extractAnchorErrorMessage(syntheticErr);
+  assert.equal(msg, "InvalidDuration (#6012): Invalid duration.");
+});

@@ -9,6 +9,7 @@ import {
   capitalPhi,
   i80f48ToNumber,
   lpPositionPnl,
+  mapAnchorError,
   phi,
   type MarketAccount,
   type PmAmmClient,
@@ -365,4 +366,37 @@ export function selectOracleScopedMarkets<T extends OracleScopedMarketLike>(
   settledExternal.sort((a, b) => b.endTs - a.endTs);
   const cappedSettled = settledExternal.slice(0, MAX_SETTLED_EXTERNAL_ORACLE_MARKETS);
   return sortPulseMarkets([...liveOrCore, ...cappedSettled]);
+}
+
+/**
+ * Extracts real Anchor/custom program errors even when `@anchor-lang/core` +
+ * `@solana/web3.js@1.99` formats `SendTransactionError` as `Unknown action 'undefined'`
+ * while attaching transaction logs.
+ */
+export function extractAnchorErrorMessage(err: unknown): string {
+  const mapped = mapAnchorError(err);
+  if (mapped) {
+    return `${mapped.name} (#${mapped.code})${mapped.msg ? `: ${mapped.msg}` : ""}`;
+  }
+  const errObj = err as { logs?: unknown; transactionLogs?: unknown } | null;
+  const candidateLogs: string[] = [];
+  if (Array.isArray(errObj?.logs)) {
+    for (const l of errObj.logs) if (typeof l === "string") candidateLogs.push(l);
+  }
+  if (Array.isArray(errObj?.transactionLogs)) {
+    for (const l of errObj.transactionLogs) if (typeof l === "string") candidateLogs.push(l);
+  }
+  for (const line of candidateLogs) {
+    const anchorMatch = line.match(
+      /Error Code:\s*([A-Za-z0-9_]+)\.\s*Error Number:\s*(\d+)\.\s*Error Message:\s*(.+)/,
+    );
+    if (anchorMatch) {
+      return `${anchorMatch[1]} (#${anchorMatch[2]}): ${anchorMatch[3]}`;
+    }
+    const mappedLine = mapAnchorError(line);
+    if (mappedLine) {
+      return `${mappedLine.name} (#${mappedLine.code})${mappedLine.msg ? `: ${mappedLine.msg}` : ""}`;
+    }
+  }
+  return err instanceof Error ? err.message : String(err);
 }

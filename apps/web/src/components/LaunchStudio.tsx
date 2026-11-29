@@ -7,6 +7,7 @@ import {
   computeDigitalOptionBps,
   formatPulseMarketName,
   roundStrikeForAsset,
+  safeMarketDurationSecs,
   type ClusterConfig,
   type OracleConsensusResult,
   type OracleOperator,
@@ -165,9 +166,13 @@ export function LaunchStudio(props: LaunchStudioProps) {
 
     setBusy(true);
     try {
+      const effectiveDurationSecs =
+        mode === "market" ? safeMarketDurationSecs(durationSecs) : durationSecs;
       const freshEndTs =
         Math.floor(Date.now() / 1000) +
-        (mode === "vault" ? commitDurationSecs + durationSecs : durationSecs);
+        (mode === "vault"
+          ? commitDurationSecs + durationSecs
+          : effectiveDurationSecs);
       const freshName = formatPulseMarketName({
         asset,
         operator,
@@ -198,7 +203,7 @@ export function LaunchStudio(props: LaunchStudioProps) {
           if (!client) throw new Error("Wallet not connected");
           const res = await client.send.createMarket({
             name: freshName,
-            durationSecs,
+            durationSecs: effectiveDurationSecs,
             initialPriceBps: fairBps,
             depositUsdc,
           });

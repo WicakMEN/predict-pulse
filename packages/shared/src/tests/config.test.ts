@@ -8,6 +8,7 @@ import {
   maskRpcUrl,
   normalizeCluster,
   resolveClusterConfig,
+  safeMarketDurationSecs,
 } from "../config";
 
 test("normalizeCluster handles devnet, mainnet, mainnet-beta, and whitespace", () => {
@@ -58,4 +59,10 @@ test("decodeUtf8Bytes trims trailing null padding and whitespace", () => {
   const encoded = new TextEncoder().encode("PULSE SOL >= $70.50 @ 15m ");
   for (let i = 0; i < encoded.length; i++) bytes[i] = encoded[i];
   assert.equal(decodeUtf8Bytes(bytes), "PULSE SOL >= $70.50 @ 15m");
+});
+
+test("safeMarketDurationSecs buffers near-minimum durations against clock drift", () => {
+  assert.equal(safeMarketDurationSecs(300), 325);
+  assert.equal(safeMarketDurationSecs(310), 325);
+  assert.equal(safeMarketDurationSecs(900), 900);
 });
