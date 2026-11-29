@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Eye, Radio, X } from "lucide-react";
 import {
   ORACLE_ASSET_LIST,
@@ -29,6 +29,15 @@ export function OracleTickerStrip({
 }: OracleTickerStripProps) {
   const [inspectAsset, setInspectAsset] = useState<PulseAssetSymbol | null>(null);
   const inspected = inspectAsset && prices ? prices[inspectAsset] : null;
+
+  useEffect(() => {
+    if (!inspectAsset) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setInspectAsset(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectAsset]);
 
   return (
     <>
@@ -94,8 +103,13 @@ export function OracleTickerStrip({
       </div>
 
       {inspectAsset && inspected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-xl rounded-2xl border border-slate-800 bg-[#0b111c] p-5 shadow-2xl">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectAsset(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-800 bg-[#0b111c] p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-base font-semibold text-white">

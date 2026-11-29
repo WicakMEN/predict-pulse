@@ -12,7 +12,10 @@ import {
 async function main(): Promise<void> {
   const cmd = (process.argv[2] ?? "status").toLowerCase();
   const config = loadResolverConfig();
-  const { keypair } = loadOrCreateResolverKeypair(config.resolverWalletPath);
+  const { keypair } = loadOrCreateResolverKeypair(
+    config.resolverWalletPath,
+    config.resolverPrivateKey,
+  );
   const { connection, client } = createResolverClient(config.clusterConfig, keypair);
   const auditStore = new AuditStore(config.auditLogPath);
   const oracle = new OracleAggregator(config);
@@ -22,20 +25,32 @@ async function main(): Promise<void> {
     `[cli] Cluster=${config.clusterConfig.cluster} RPC=${maskRpcUrl(config.clusterConfig.rpcUrl)} Wallet=${keypair.publicKey.toBase58()}`,
   );
 
+  let currentBalances = await keeper.getBalances();
   if (!config.clusterConfig.isMainnet) {
     const funded = await ensureDevnetResolverFunded(
       connection,
       keypair.publicKey,
       config.clusterConfig,
     );
+    currentBalances = funded.balances;
     console.log(
-      `[cli] Balances: ${funded.balances.sol.toFixed(4)} SOL, ${funded.balances.collateral.toFixed(2)} ${config.clusterConfig.collateralSymbol}`,
+      `[cli] Balances: ${currentBalances.sol.toFixed(4)} SOL, ${currentBalances.collateral.toFixed(2)} ${config.clusterConfig.collateralSymbol}`,
     );
   }
 
   if (cmd === "seed-markets") {
     const count = Number(process.argv[3] ?? config.minActivePulseMarkets) || 3;
     const liquidity = Number(process.argv[4] ?? config.defaultSeedLiquidityUsdc) || 50;
+    if (currentBalances.sol < 0.05) {
+      throw new Error(
+        `Resolver wallet needs >= 0.05 SOL for market creation rent (has ${currentBalances.sol.toFixed(4)} SOL). Fund ${keypair.publicKey.toBase58()} via https://faucet.solana.com`,
+      );
+    }
+    if (currentBalances.collateral < liquidity) {
+      throw new Error(
+        `Resolver wallet needs >= ${liquidity} ${config.clusterConfig.collateralSymbol} (has ${currentBalances.collateral.toFixed(2)}).`,
+      );
+    }
     const created = await keeper.seedBalancedPulseMarkets(count, liquidity);
     console.log(`[cli] Seeded ${created.length} pulse market(s):`);
     for (const m of created) {
@@ -45,6 +60,11 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "seed-vault") {
+    if (currentBalances.sol < 0.02) {
+      throw new Error(
+        `Resolver wallet needs >= 0.02 SOL to initialize a Commitment Vault (has ${currentBalances.sol.toFixed(4)} SOL). Fund ${keypair.publicKey.toBase58()} via https://faucet.solana.com`,
+      );
+    }
     const snap = await oracle.getSnapshot(true);
     const spot = snap.SOL.consensusPrice;
     const strike = roundStrikeForAsset("SOL", spot);

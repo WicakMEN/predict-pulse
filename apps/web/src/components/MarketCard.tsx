@@ -1,5 +1,12 @@
+import { poolValue } from "@pm-amm/sdk";
 import { ArrowUpRight, Bot, Clock, ExternalLink, Scale, ShieldCheck, Zap } from "lucide-react";
-import { ORACLE_FEEDS, formatCountdown, shortenAddress } from "@predict-pulse/shared";
+import {
+  ORACLE_FEEDS,
+  computeDigitalOptionBps,
+  formatCountdown,
+  formatStrikeUsd,
+  shortenAddress,
+} from "@predict-pulse/shared";
 import type { PulseMarketView } from "../lib/market-client";
 import { formatUsd } from "./OracleTickerStrip";
 
@@ -22,8 +29,26 @@ export function MarketCard({
   const winner = market.state.winner;
   const yesPct = Math.max(0, Math.min(100, market.state.price * 100));
   const noPct = 100 - yesPct;
-  const fairPct = market.fairYesBps !== null ? market.fairYesBps / 100 : null;
   const spec = market.oracleSpec;
+  const liveFairBps =
+    spec && market.spotPrice !== null && !resolved && !expired
+      ? computeDigitalOptionBps({
+          spot: market.spotPrice,
+          strike: spec.strike,
+          operator: spec.operator,
+          durationSecs: Math.max(60, secondsLeft),
+          annualVol: ORACLE_FEEDS[spec.asset].defaultAnnualVol,
+        })
+      : market.fairYesBps;
+  const fairPct = liveFairBps !== null ? liveFairBps / 100 : null;
+  const liveLEff =
+    market.lZero > 0 && !resolved
+      ? market.lZero * Math.sqrt(Math.max(secondsLeft, 1))
+      : market.state.lEff;
+  const livePoolValueUsdc =
+    !resolved && !expired && liveLEff > 0
+      ? poolValue(market.state.price, liveLEff) / 1_000_000
+      : market.poolValueUsdc;
   const accent = spec ? ORACLE_FEEDS[spec.asset].accentColor : "#38bdf8";
 
   const spotDeltaPct =
@@ -85,10 +110,7 @@ export function MarketCard({
         {/* Title / Predicate */}
         <h3 className="mb-2 line-clamp-2 text-sm font-semibold leading-snug text-white">
           {spec
-            ? `${spec.asset}/USD ${spec.operator} $${spec.strike.toLocaleString("en-US", {
-                minimumFractionDigits: ORACLE_FEEDS[spec.asset].priceDecimals,
-                maximumFractionDigits: Math.max(ORACLE_FEEDS[spec.asset].priceDecimals, 6),
-              })}`
+            ? `${spec.asset}/USD ${spec.operator} ${formatStrikeUsd(spec.asset, spec.strike)}`
             : market.name}
         </h3>
         {spec && (
@@ -158,7 +180,7 @@ export function MarketCard({
           <span>
             Pool TVL{" "}
             <strong className="text-slate-200">
-              {market.poolValueUsdc.toFixed(2)} {collateralSymbol}
+              {livePoolValueUsdc.toFixed(2)} {collateralSymbol}
             </strong>
           </span>
           <a

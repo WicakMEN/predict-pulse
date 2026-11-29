@@ -141,6 +141,22 @@ export function minOutput(q: SwapQuote, slippageBps = 100): number {
 }
 
 /**
+ * Exact decimal string -> integer micro-units converter (default 6 decimals)
+ * avoiding IEEE-754 float drift such as `0.57 * 1_000_000 === 569999.9999999999`.
+ */
+export function parseMicroUnits(raw: string, decimals = 6): number {
+  const clean = raw.trim();
+  if (!clean) return 0;
+  const m = clean.match(/^(\d+)(?:\.(\d*))?$/);
+  if (!m) return 0;
+  const intPart = m[1];
+  const fracPart = (m[2] ?? "").slice(0, decimals).padEnd(decimals, "0");
+  const combined = BigInt(intPart) * 10n ** BigInt(decimals) + BigInt(fracPart || "0");
+  if (combined <= 0n || combined > BigInt(Number.MAX_SAFE_INTEGER)) return 0;
+  return Number(combined);
+}
+
+/**
  * Read many markets in ONE RPC call (the public devnet RPC rate-limits hard).
  * Returns null for addresses that aren't markets.
  */

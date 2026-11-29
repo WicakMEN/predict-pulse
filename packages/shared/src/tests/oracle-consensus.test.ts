@@ -66,4 +66,20 @@ test("computeOracleConsensus refuses quorum on high source divergence or insuffi
   assert.equal(single.quorumMet, false);
   assert.equal(single.activeSources.length, 1);
   assert.equal(single.failedSources.length, 2);
+
+  const futureTs = computeOracleConsensus({
+    symbol: "SOL",
+    now,
+    maxAgeSecs: 300,
+    minSources: 2,
+    quotes: [
+      { source: "jupiter-v3", price: 71.5, timestamp: now + 900 },
+      { source: "defillama", price: 71.5, timestamp: now - 5 },
+      { source: "coingecko", price: 71.5, timestamp: now + 10 },
+    ],
+  });
+  assert.equal(futureTs.quorumMet, true);
+  assert.equal(futureTs.activeSources.length, 2);
+  assert.equal(futureTs.failedSources.length, 1);
+  assert.match(futureTs.failedSources[0].reason, /future/i);
 });

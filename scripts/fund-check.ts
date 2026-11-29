@@ -11,7 +11,10 @@ import { loadOrCreateResolverKeypair } from "../apps/oracle-resolver/src/wallet"
 
 async function main(): Promise<void> {
   const cfg = loadResolverConfig();
-  const { keypair, created } = loadOrCreateResolverKeypair(cfg.resolverWalletPath);
+  const { keypair, created } = loadOrCreateResolverKeypair(
+    cfg.resolverWalletPath,
+    cfg.resolverPrivateKey,
+  );
   const pubkey = keypair.publicKey;
 
   if (created) {

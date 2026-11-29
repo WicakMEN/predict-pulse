@@ -84,9 +84,20 @@ export function useBurnerWallet(
     if (!keypair || clusterConfig.isMainnet) return null;
     const res = await fundBurner(connection, keypair.publicKey);
     setLastFund(res);
-    await refresh();
+    const updated = await getBurnerBalances(
+      connection,
+      keypair.publicKey,
+      clusterConfig.collateralMint,
+    ).catch(() => null);
+    if (updated) {
+      setBalances(updated);
+    }
+    if (res.funded || (updated && (updated.sol > 0 || updated.usdc > 0))) {
+      setError(null);
+      setStatus("ready");
+    }
     return res;
-  }, [connection, keypair, clusterConfig.isMainnet, refresh]);
+  }, [connection, keypair, clusterConfig.isMainnet, clusterConfig.collateralMint]);
 
   const publicKey = useMemo(() => keypair?.publicKey ?? null, [keypair]);
 

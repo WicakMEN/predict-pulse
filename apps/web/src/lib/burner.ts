@@ -75,11 +75,30 @@ export function exportBurner(
 }
 
 export function importBurner(
-  secretBase58: string,
+  secretInput: string,
   storageKey = DEFAULT_BURNER_STORAGE_KEY,
   storage?: StorageLike,
 ): Keypair {
-  const kp = Keypair.fromSecretKey(bs58.decode(secretBase58.trim()));
+  const trimmed = secretInput.trim();
+  if (!trimmed) {
+    throw new Error("Secret key cannot be empty");
+  }
+  let kp: Keypair;
+  if (trimmed.startsWith("[")) {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length < 32 ||
+      parsed.some((n) => typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 255)
+    ) {
+      throw new Error("Invalid JSON keypair byte array");
+    }
+    const bytes = Uint8Array.from(parsed);
+    kp = bytes.length === 32 ? Keypair.fromSeed(bytes) : Keypair.fromSecretKey(bytes);
+  } else {
+    const decoded = bs58.decode(trimmed);
+    kp = decoded.length === 32 ? Keypair.fromSeed(decoded) : Keypair.fromSecretKey(decoded);
+  }
   getStorage(storage).setItem(storageKey, bs58.encode(kp.secretKey));
   return kp;
 }
@@ -119,6 +138,7 @@ export async function fundBurner(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ wallet: owner.toBase58(), role: "player" }),
+      signal: AbortSignal.timeout(8000),
     });
     const body = (await res.json().catch(() => ({}))) as {
       ok?: boolean;

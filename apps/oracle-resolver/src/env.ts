@@ -10,6 +10,7 @@ export interface ResolverConfig {
   clusterConfig: ClusterConfig;
   port: number;
   resolverWalletPath: string;
+  resolverPrivateKey: string;
   auditLogPath: string;
   keeperEnabled: boolean;
   keeperPollIntervalMs: number;
@@ -103,6 +104,7 @@ export function loadResolverConfig(
     clusterConfig,
     port: parseNum(env.PORT, 8787, 1),
     resolverWalletPath,
+    resolverPrivateKey: (env.RESOLVER_PRIVATE_KEY ?? "").trim(),
     auditLogPath,
     keeperEnabled: parseBool(env.KEEPER_ENABLED, true),
     keeperPollIntervalMs: parseNum(env.KEEPER_POLL_INTERVAL_MS, 15_000, 3_000),

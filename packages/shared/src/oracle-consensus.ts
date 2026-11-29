@@ -118,6 +118,13 @@ export function computeOracleConsensus(input: ComputeConsensusInput): OracleCons
       continue;
     }
     const ts = Math.floor(q.timestamp);
+    if (ts - now > 300) {
+      failedSources.push({
+        source: q.source,
+        reason: `timestamp too far in future (${ts - now}s ahead)`,
+      });
+      continue;
+    }
     const ageSecs = Math.max(0, now - ts);
     const stale = ageSecs > maxAgeSecs;
     const enriched: OracleSourceQuote = {

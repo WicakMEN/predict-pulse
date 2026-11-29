@@ -580,17 +580,19 @@ export class PulseKeeper {
       scannedMarkets = resolverMarkets.length;
       scannedVaults = allVaults.length;
 
-      // 1. Auto-launch any ready oracle Commitment Vaults
+      // 1. Auto-launch any ready oracle Commitment Vaults owned by resolver authority
+      // (Since launched market authority inherits vault.authority, third-party vaults cannot be auto-resolved by this keeper)
       const nowSecs = Math.floor(Date.now() / 1000);
+      for (const [k, exp] of this.cooldownUntil.entries()) {
+        if (Date.now() >= exp) this.cooldownUntil.delete(k);
+      }
       const launchCandidates = allVaults.filter(({ publicKey, account }) => {
         const vaultPdaStr = publicKey.toBase58();
         const cooldown = this.cooldownUntil.get(`launch:${vaultPdaStr}`) ?? 0;
         if (Date.now() < cooldown) return false;
-        const name = decodeName(account.name);
         const vState = vaultState(account, nowSecs);
-        const spec = parseOracleMarketName(name, vState.marketEndTs);
         const isOurs = account.authority.equals(this.resolverPubkey);
-        return vState.canLaunch && (isOurs || spec !== null);
+        return vState.canLaunch && isOurs;
       });
 
       if (launchCandidates.length > 0) {
@@ -608,6 +610,7 @@ export class PulseKeeper {
           try {
             const launched = await this.client.send.launchVaultMarket(publicKey);
             this.auditStore.addTrackedMarket(launched.marketPda);
+            this.cooldownUntil.delete(`launch:${vaultPdaStr}`);
             this.cachedAllMarkets = null;
             availableSol -= 0.03;
             launchedVaults.push({
@@ -681,6 +684,7 @@ export class PulseKeeper {
               consensusProofHash: consensus.proofHash,
             });
             resolved.push(proof);
+            this.cooldownUntil.delete(`resolve:${marketPdaStr}`);
             this.cachedAllMarkets = null;
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);

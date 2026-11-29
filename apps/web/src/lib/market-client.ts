@@ -168,7 +168,27 @@ export function formatOnChainError(err: unknown): string {
   if (mapped) {
     return `${mapped.name} (#${mapped.code})${mapped.msg ? `: ${mapped.msg}` : ""}`;
   }
-  return err instanceof Error ? err.message : String(err);
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/User rejected|cancelled|declined/i.test(msg)) {
+    return "Transaction cancelled in wallet.";
+  }
+  if (
+    /Attempt to debit an account|no record of a prior credit|insufficient lamports/i.test(
+      msg,
+    )
+  ) {
+    return "Wallet lacks SOL for transaction fees/rent. Fund ~0.05 devnet SOL via faucet.solana.com or switch to Extension wallet.";
+  }
+  if (/custom program error: 0x1\b|insufficient funds/i.test(msg)) {
+    return "Insufficient token or collateral balance for this order.";
+  }
+  if (/Blockhash not found|block height exceeded/i.test(msg)) {
+    return "Solana transaction expired before confirmation — please retry.";
+  }
+  if (/429|Too Many Requests/i.test(msg)) {
+    return "RPC endpoint rate-limited (429). Retry shortly or set a custom RPC in the header.";
+  }
+  return msg;
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 5000): Promise<T> {
@@ -222,14 +242,35 @@ export async function fetchPricesWithFallback(
     normalizedMainnetPyth === clusterConfig.rpcUrl.replace(/\/+$/, "") ||
     (isBrowser && normalizedMainnetPyth === DEFAULT_MAINNET_RPC);
 
+  type PythBatchOut = {
+    quotes: Awaited<ReturnType<typeof fetchPythOnChainQuotes>>;
+    failure?: OracleSourceFailure;
+  };
+
   const [pythRes, pythMainnetRes, jupRes, llamaRes, cgRes] = await Promise.all([
-    fetchPythOnChainQuotes(connection, ORACLE_ASSET_LIST).catch(() => ({})),
+    fetchPythOnChainQuotes(connection, ORACLE_ASSET_LIST)
+      .then((quotes): PythBatchOut => ({ quotes }))
+      .catch((err): PythBatchOut => ({
+        quotes: {},
+        failure: {
+          source: pythSource,
+          reason: err instanceof Error ? err.message : String(err),
+        },
+      })),
     skipMainnetPythFallback
-      ? Promise.resolve({})
+      ? Promise.resolve<PythBatchOut>({ quotes: {} })
       : fetchPythOnChainQuotes(
           new Connection(clusterConfig.mainnetPythRpcUrl, "confirmed"),
           ORACLE_ASSET_LIST,
-        ).catch(() => ({})),
+        )
+          .then((quotes): PythBatchOut => ({ quotes }))
+          .catch((err): PythBatchOut => ({
+            quotes: {},
+            failure: {
+              source: "pyth-onchain-mainnet",
+              reason: err instanceof Error ? err.message : String(err),
+            },
+          })),
     fetchJupiterV3Prices(ORACLE_ASSET_LIST),
     fetchDeFiLlamaPrices(ORACLE_ASSET_LIST),
     fetchCoinGeckoPrices(ORACLE_ASSET_LIST),
@@ -250,7 +291,7 @@ export async function fetchPricesWithFallback(
     }> = [];
     const failedSources: OracleSourceFailure[] = [];
 
-    const pq = (pythRes as Partial<Record<PulseAssetSymbol, Awaited<ReturnType<typeof fetchPythOnChainQuotes>>[PulseAssetSymbol]>>)[sym];
+    const pq = pythRes.quotes[sym];
     if (pq) {
       quotes.push({
         source: pythSource,
@@ -260,9 +301,12 @@ export async function fetchPricesWithFallback(
         verificationLevel: pq.verificationLevel,
         meta: pq.account,
       });
+    } else if (pythRes.failure) {
+      failedSources.push(pythRes.failure);
     }
+
     if (!skipMainnetPythFallback) {
-      const pmq = (pythMainnetRes as Partial<Record<PulseAssetSymbol, Awaited<ReturnType<typeof fetchPythOnChainQuotes>>[PulseAssetSymbol]>>)[sym];
+      const pmq = pythMainnetRes.quotes[sym];
       if (pmq) {
         quotes.push({
           source: "pyth-onchain-mainnet",
@@ -272,6 +316,8 @@ export async function fetchPricesWithFallback(
           verificationLevel: pmq.verificationLevel,
           meta: pmq.account,
         });
+      } else if (pythMainnetRes.failure) {
+        failedSources.push(pythMainnetRes.failure);
       }
     }
     const jq = jupRes.quotes[sym];
@@ -536,16 +582,28 @@ export async function fetchResolverBundle(
   const includeAll = scope === "all";
   const includeOracle = scope === "oracle";
   try {
-    const [health, marketsRes, vaultsRes, resRes] = await Promise.all([
-      fetchJson<ResolverHealthView>(`${resolverUrl}/health`),
+    const health = await fetchJson<ResolverHealthView>(
+      `${resolverUrl}/health`,
+      undefined,
+      4_000,
+    );
+    if (!health?.ok) return null;
+
+    const [marketsRes, vaultsRes, resRes] = await Promise.all([
       fetchJson<{ ok: boolean; markets: PulseMarketView[] }>(
         `${resolverUrl}/api/markets?includeAll=${includeAll ? "true" : "false"}&includeOracle=${includeOracle ? "true" : "false"}`,
+        undefined,
+        12_000,
       ),
       fetchJson<{ ok: boolean; vaults: PulseVaultView[] }>(
         `${resolverUrl}/api/vaults?includeAll=${includeAll ? "true" : "false"}`,
+        undefined,
+        12_000,
       ),
       fetchJson<{ ok: boolean; resolutions: ResolutionProofView[] }>(
         `${resolverUrl}/api/resolutions`,
+        undefined,
+        8_000,
       ),
     ]);
     return {

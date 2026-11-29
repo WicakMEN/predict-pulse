@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { BN } from "@anchor-lang/core";
 import { PublicKey } from "@solana/web3.js";
 import type { CommitmentVaultAccount, MarketAccount } from "@pm-amm/sdk";
-import { marketState, minOutput, quoteSwap } from "../pm-amm-helpers";
+import { marketState, minOutput, parseMicroUnits, quoteSwap } from "../pm-amm-helpers";
 import { deriveVaultTiming, vaultState } from "../vault-helpers";
 
 function toQ64(val: number): BN {
@@ -151,4 +151,15 @@ test("vaultState derives committing, ready_to_launch, refundable, and launched p
   assert.equal(windowClosed.canLaunch, false);
   assert.equal(windowClosed.canRefund, true);
   assert.equal(windowClosed.phase, "refundable");
+});
+
+test("parseMicroUnits avoids IEEE-754 float drift on 6-decimal inputs", () => {
+  assert.equal(parseMicroUnits("0.57"), 570_000);
+  assert.equal(parseMicroUnits("19.99"), 19_990_000);
+  assert.equal(parseMicroUnits("9.130381"), 9_130_381);
+  assert.equal(parseMicroUnits("5.123456789"), 5_123_456);
+  assert.equal(parseMicroUnits("10"), 10_000_000);
+  assert.equal(parseMicroUnits("0"), 0);
+  assert.equal(parseMicroUnits("-5"), 0);
+  assert.equal(parseMicroUnits("abc"), 0);
 });

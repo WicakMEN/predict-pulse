@@ -4,6 +4,7 @@ import {
   computeDigitalOptionBps,
   evaluateOracleOutcome,
   formatPulseMarketName,
+  formatStrikeUsd,
   parseOracleMarketName,
   roundStrikeForAsset,
 } from "../oracle-spec";
@@ -124,4 +125,30 @@ test("roundStrikeForAsset snaps strikes cleanly per asset tick size", () => {
   assert.equal(roundStrikeForAsset("SOL", 70.61), 70.5);
   assert.equal(roundStrikeForAsset("BTC", 59449), 59400);
   assert.equal(roundStrikeForAsset("JUP", 0.2393), 0.24);
+});
+
+test("parseOracleMarketName supports -USD and /USDC suffixes and formatStrikeUsd formats cleanly", () => {
+  const dashUsd = parseOracleMarketName("SOL-USD >= $71.25", 1795879000);
+  assert.ok(dashUsd);
+  assert.equal(dashUsd.asset, "SOL");
+  assert.equal(dashUsd.strike, 71.25);
+
+  const usdcPair = parseOracleMarketName("JUP/USDC <= $0.245", 1795879000);
+  assert.ok(usdcPair);
+  assert.equal(usdcPair.asset, "JUP");
+  assert.equal(usdcPair.operator, "<=");
+  assert.equal(usdcPair.strike, 0.245);
+
+  assert.equal(formatStrikeUsd("BTC", 60000), "$60,000");
+  assert.equal(formatStrikeUsd("SOL", 70.5), "$70.50");
+  assert.equal(formatStrikeUsd("JUP", 0.246), "$0.2460");
+
+  assert.throws(() =>
+    formatPulseMarketName({
+      asset: "SOL",
+      operator: ">=",
+      strike: 1e-9,
+      durationSecs: 900,
+    }),
+  );
 });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import {
   Activity,
@@ -38,6 +38,7 @@ interface WalletBarProps {
   viaResolver: boolean;
   onRefreshBalances: () => Promise<void>;
   onRefillBurner: () => Promise<FundBurnerResult | null>;
+  onRefillAdapter?: () => Promise<FundBurnerResult | null>;
   onExportBurner: () => string | null;
   onImportBurner: (secret: string) => void;
   onResetBurner: () => void;
@@ -59,6 +60,7 @@ export function WalletBar(props: WalletBarProps) {
     viaResolver,
     onRefreshBalances,
     onRefillBurner,
+    onRefillAdapter,
     onExportBurner,
     onImportBurner,
     onResetBurner,
@@ -72,6 +74,7 @@ export function WalletBar(props: WalletBarProps) {
   const [rpcInput, setRpcInput] = useState(() => getSavedRpcOverride());
   const [rpcError, setRpcError] = useState<string | null>(null);
   const [refilling, setRefilling] = useState(false);
+  const [refreshingBal, setRefreshingBal] = useState(false);
 
   const balances = walletMode === "burner" ? burnerBalances : adapterBalances;
   const needsDevnetSol =
@@ -80,17 +83,52 @@ export function WalletBar(props: WalletBarProps) {
     balances !== null &&
     balances.sol < 0.002;
 
-  const handleCopy = async () => {
-    if (!activePubkey) return;
-    await navigator.clipboard.writeText(activePubkey);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  useEffect(() => {
+    if (!showKeyModal && !showRpcModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowKeyModal(false);
+        setShowRpcModal(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showKeyModal, showRpcModal]);
+
+  const copyText = async (text: string, successMessage?: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (successMessage) onNotify("success", successMessage);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      onNotify("error", "Clipboard access blocked by browser — copy manually.");
+    }
   };
 
-  const handleRefill = async () => {
+  const handleCopy = async () => {
+    if (!activePubkey) return;
+    await copyText(activePubkey);
+  };
+
+  const handleRefreshBalances = async () => {
+    setRefreshingBal(true);
+    try {
+      await onRefreshBalances();
+    } finally {
+      setRefreshingBal(false);
+    }
+  };
+
+  const handleRefill = async (targetMode: WalletMode = walletMode) => {
     setRefilling(true);
     try {
-      const res = await onRefillBurner();
+      const res =
+        targetMode === "burner"
+          ? await onRefillBurner()
+          : onRefillAdapter
+            ? await onRefillAdapter()
+            : null;
       if (!res) return;
       if (res.funded) {
         onNotify(
@@ -210,7 +248,7 @@ export function WalletBar(props: WalletBarProps) {
                     </span>
                     <button
                       type="button"
-                      onClick={handleRefill}
+                      onClick={() => void handleRefill("burner")}
                       disabled={refilling}
                       className="rounded-md bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
                       title="Retry faucet"
@@ -262,7 +300,7 @@ export function WalletBar(props: WalletBarProps) {
 
                     <button
                       type="button"
-                      onClick={handleRefill}
+                      onClick={() => void handleRefill("burner")}
                       disabled={refilling}
                       className="rounded-md bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
                       title="Request mUSDC (+ SOL if available) from devnet faucet"
@@ -272,11 +310,12 @@ export function WalletBar(props: WalletBarProps) {
 
                     <button
                       type="button"
-                      onClick={() => void onRefreshBalances()}
-                      className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                      onClick={() => void handleRefreshBalances()}
+                      disabled={refreshingBal}
+                      className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-50"
                       title="Refresh balances"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
+                      <RefreshCw className={`h-3.5 w-3.5 ${refreshingBal ? "animate-spin" : ""}`} />
                     </button>
 
                     <button
@@ -291,14 +330,42 @@ export function WalletBar(props: WalletBarProps) {
                 )}
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {activePubkey && balances && (
-                  <div className="hidden sm:flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-1.5 text-xs tabular-nums ring-1 ring-slate-800">
+                  <div className="flex items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs tabular-nums ring-1 ring-slate-800">
                     <span className="font-semibold text-emerald-300">
                       {balances.usdc.toFixed(2)} {clusterConfig.collateralSymbol}
                     </span>
                     <span className="text-slate-600">|</span>
-                    <span className="text-slate-300">{balances.sol.toFixed(4)} SOL</span>
+                    <span
+                      className={
+                        !clusterConfig.isMainnet && balances.sol < 0.002
+                          ? "font-semibold text-amber-300"
+                          : "text-slate-300"
+                      }
+                    >
+                      {balances.sol.toFixed(4)} SOL
+                    </span>
+                    {!clusterConfig.isMainnet && onRefillAdapter && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRefill("adapter")}
+                        disabled={refilling}
+                        className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                        title="Request devnet mUSDC for connected wallet"
+                      >
+                        {refilling ? "..." : "Faucet"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshBalances()}
+                      disabled={refreshingBal}
+                      className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-50"
+                      title="Refresh balances"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${refreshingBal ? "animate-spin" : ""}`} />
+                    </button>
                   </div>
                 )}
                 <WalletMultiButton />
@@ -328,7 +395,8 @@ export function WalletBar(props: WalletBarProps) {
                   onClick={handleCopy}
                   className="inline-flex items-center gap-1 rounded bg-amber-400/20 px-2 py-0.5 font-medium text-amber-100 hover:bg-amber-400/30"
                 >
-                  <Copy className="h-3 w-3" /> Copy Address
+                  {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{" "}
+                  {copied ? "Copied!" : "Copy Address"}
                 </button>
                 <a
                   href="https://faucet.solana.com"
@@ -346,7 +414,12 @@ export function WalletBar(props: WalletBarProps) {
 
       {/* Burner Key Modal */}
       {showKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowKeyModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0b111c] p-5 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -377,8 +450,7 @@ export function WalletBar(props: WalletBarProps) {
                 onClick={async () => {
                   const key = onExportBurner();
                   if (key) {
-                    await navigator.clipboard.writeText(key);
-                    onNotify("success", "Copied Base58 burner private key to clipboard");
+                    await copyText(key, "Copied Base58 burner private key to clipboard");
                   }
                 }}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-800 px-3 py-2.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
@@ -389,7 +461,7 @@ export function WalletBar(props: WalletBarProps) {
 
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                 <label className="mb-1.5 block text-[11px] font-medium text-slate-400">
-                  Import Base58 Secret Key
+                  Import Base58 or JSON Secret Key
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -440,7 +512,12 @@ export function WalletBar(props: WalletBarProps) {
 
       {/* RPC Endpoint Modal */}
       {showRpcModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowRpcModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
           <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#0b111c] p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-base font-semibold text-white">
@@ -456,9 +533,29 @@ export function WalletBar(props: WalletBarProps) {
             </div>
             <p className="mb-3 text-xs text-slate-400">
               Switch between Public Devnet, OrbitFlare SG, Helius, or QuickNode without
-              rebuilding. Leave empty to use{" "}
-              <code className="text-slate-300">VITE_RPC_URL</code>.
+              rebuilding (active cluster:{" "}
+              <code className="text-emerald-300">{clusterConfig.cluster}</code>). Leave
+              empty to use <code className="text-slate-300">VITE_RPC_URL</code>.
             </p>
+            <div className="mb-2.5 flex flex-wrap gap-1.5">
+              {[
+                { label: "Public Devnet", url: "https://api.devnet.solana.com" },
+                { label: "OrbitFlare Template", url: "https://rpc.orbitflare.com/?api-key=" },
+                { label: "Helius Template", url: "https://devnet.helius-rpc.com/?api-key=" },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setRpcInput(preset.url);
+                    setRpcError(null);
+                  }}
+                  className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <input
               type="text"
               value={rpcInput}

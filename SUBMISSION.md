@@ -43,7 +43,9 @@ Target tracks:
    ```bash
    npx vercel --prod
    ```
-   Root [`vercel.json`](./vercel.json) builds `apps/web/dist` cleanly with zero configuration. When `VITE_RESOLVER_URL` is unset on a hosted HTTPS URL, the app runs directly in **Direct RPC Mode** (on-chain pm-AMM + client-side multi-oracle consensus) with zero localhost fetch errors.
+   Root [`vercel.json`](./vercel.json) builds `apps/web/dist` cleanly with zero configuration. When `VITE_RESOLVER_URL` is unset on a hosted HTTPS URL, the app runs directly in **Direct RPC Mode** (on-chain pm-AMM + client-side multi-oracle consensus + on-chain settled ledger) with zero localhost fetch errors.
+5. **Hosted Oracle Keeper (`apps/oracle-resolver`)**:
+   Deploy [`apps/oracle-resolver/Dockerfile`](./apps/oracle-resolver/Dockerfile) to Railway, Fly.io, or Render with `RESOLVER_PRIVATE_KEY` set to your funded resolver wallet secret, then set `VITE_RESOLVER_URL` in Vercel to enable automated keeper resolution + SHA-256 consensus proofs globally.
 
 ---
 

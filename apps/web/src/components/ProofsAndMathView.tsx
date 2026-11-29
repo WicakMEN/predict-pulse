@@ -1,18 +1,36 @@
 import { solscanAccountUrl, solscanTxUrl } from "@pm-amm/sdk";
 import { CheckCircle2, Cpu, ExternalLink, FileCheck2, Shield } from "lucide-react";
-import type { ClusterConfig } from "@predict-pulse/shared";
-import type { ResolutionProofView } from "../lib/market-client";
+import {
+  formatStrikeUsd,
+  shortenAddress,
+  type ClusterConfig,
+} from "@predict-pulse/shared";
+import type { PulseMarketView, ResolutionProofView } from "../lib/market-client";
 import { formatUsd } from "./OracleTickerStrip";
 
 interface ProofsAndMathViewProps {
   resolutions: ResolutionProofView[];
+  markets: PulseMarketView[];
   clusterConfig: ClusterConfig;
+  onOpenMarketByPda?: (marketPda: string) => void;
 }
 
 export function ProofsAndMathView({
   resolutions,
+  markets,
   clusterConfig,
+  onOpenMarketByPda,
 }: ProofsAndMathViewProps) {
+  const proofPdaSet = new Set(resolutions.map((r) => r.marketPda));
+  const settledOnChainOracleMarkets = markets.filter(
+    (m) =>
+      m.state.resolved &&
+      m.state.winner !== null &&
+      m.oracleSpec !== null &&
+      !proofPdaSet.has(m.marketPda),
+  );
+  const totalSettledCount = resolutions.length + settledOnChainOracleMarkets.length;
+
   return (
     <div className="space-y-6">
       {/* Architecture & Paradigm Math Overview */}
@@ -40,7 +58,7 @@ export function ProofsAndMathView({
             Solves manual pm-AMM resolution by decoding on-chain Pyth{" "}
             <code className="text-emerald-300">PriceUpdateV2</code> accounts alongside
             Jupiter v3, DeFiLlama, and CoinGecko. Stale feeds (&gt;300s) and high-spread
-            divergences are rejected before computing the median outcome.
+            divergences (&gt;3.5%) are rejected before computing the median outcome.
           </p>
         </div>
 
@@ -60,6 +78,50 @@ export function ProofsAndMathView({
         </div>
       </div>
 
+      {/* Protocol Constants & Guardrails Strip */}
+      <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-slate-800 bg-[#0b111c] p-4 text-xs sm:grid-cols-4">
+        <div>
+          <div className="text-[10px] uppercase text-slate-500">pm-AMM Program</div>
+          <a
+            href={solscanAccountUrl(
+              clusterConfig.programId.toBase58(),
+              clusterConfig.cluster,
+            )}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-mono text-cyan-300 hover:underline"
+          >
+            {shortenAddress(clusterConfig.programId.toBase58(), 6)}{" "}
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase text-slate-500">
+            Collateral ({clusterConfig.collateralSymbol})
+          </div>
+          <a
+            href={solscanAccountUrl(
+              clusterConfig.collateralMint.toBase58(),
+              clusterConfig.cluster,
+            )}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-mono text-emerald-300 hover:underline"
+          >
+            {shortenAddress(clusterConfig.collateralMint.toBase58(), 6)}{" "}
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase text-slate-500">Quorum &amp; Freshness</div>
+          <div className="font-mono text-slate-200">≥ 2 sources • ≤ 300s age</div>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase text-slate-500">Spread Guard &amp; Fee</div>
+          <div className="font-mono text-slate-200">≤ 3.5% spread • 2% USDC swap</div>
+        </div>
+      </div>
+
       {/* Audit Ledger */}
       <div className="rounded-2xl border border-slate-800 bg-[#0b111c] p-5">
         <div className="mb-4 flex items-center justify-between">
@@ -68,20 +130,20 @@ export function ProofsAndMathView({
               Verifiable Auto-Resolution Audit Ledger
             </h3>
             <p className="text-xs text-slate-400">
-              Cryptographic SHA-256 consensus proofs persisted for every oracle-resolved
-              market
+              Cryptographic SHA-256 consensus proofs from the keeper plus settled
+              on-chain oracle markets
             </p>
           </div>
           <span className="rounded-full bg-slate-800 px-2.5 py-1 font-mono text-xs text-slate-300">
-            {resolutions.length} resolved
+            {totalSettledCount} resolved
           </span>
         </div>
 
-        {resolutions.length === 0 ? (
+        {totalSettledCount === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-400">
-            No markets auto-resolved by this keeper instance yet. Once any 5m–60m Pulse
-            market expires, the keeper automatically resolves it on-chain and records its
-            multi-source proof here.
+            No settled oracle markets detected yet. Once any 5m–60m Pulse market expires,
+            the keeper resolves it on-chain and records its multi-source SHA-256 proof
+            here.
           </div>
         ) : (
           <div className="space-y-3">
@@ -103,6 +165,9 @@ export function ProofsAndMathView({
                       {r.winningSide.toUpperCase()}
                     </span>
                     <span className="font-semibold text-white">{r.marketName}</span>
+                    <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-medium text-cyan-300">
+                      Keeper Proof
+                    </span>
                   </div>
                   <div className="flex items-center gap-3 text-[11px]">
                     <a
@@ -134,7 +199,7 @@ export function ProofsAndMathView({
                   <div>
                     <span className="text-slate-500">Rule: </span>
                     <strong className="font-mono">
-                      {r.operator} ${r.strike}
+                      {r.operator} {formatStrikeUsd(r.asset, r.strike)}
                     </strong>
                   </div>
                   <div>
@@ -149,7 +214,7 @@ export function ProofsAndMathView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 mb-2">
+                <div className="mb-2 flex flex-wrap gap-1.5">
                   {r.sources.map((s) => (
                     <span
                       key={s.source}
@@ -163,6 +228,76 @@ export function ProofsAndMathView({
                 <div className="truncate font-mono text-[10px] text-slate-500">
                   SHA-256 Proof: {r.sha256Proof}
                 </div>
+              </div>
+            ))}
+
+            {settledOnChainOracleMarkets.map((m) => (
+              <div
+                key={m.marketPda}
+                className="rounded-xl border border-slate-800/90 bg-slate-950/50 p-4 text-xs"
+              >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        m.state.winner === "yes"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "bg-rose-500/20 text-rose-300"
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3 w-3" />
+                      {m.state.winner?.toUpperCase()}
+                    </span>
+                    <span className="font-semibold text-white">{m.name}</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                      On-Chain Settled
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    {onOpenMarketByPda && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenMarketByPda(m.marketPda)}
+                        className="font-medium text-emerald-300 hover:underline"
+                      >
+                        Claim / Inspect
+                      </button>
+                    )}
+                    <a
+                      href={m.solscanUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-cyan-300 hover:underline"
+                    >
+                      Solscan <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                </div>
+                {m.oracleSpec && (
+                  <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300 sm:grid-cols-3 tabular-nums">
+                    <div>
+                      <span className="text-slate-500">Rule: </span>
+                      <strong className="font-mono">
+                        {m.oracleSpec.asset}/USD {m.oracleSpec.operator}{" "}
+                        {formatStrikeUsd(m.oracleSpec.asset, m.oracleSpec.strike)}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Live Oracle Spot: </span>
+                      <strong className="font-mono text-white">
+                        {m.spotPrice !== null
+                          ? formatUsd(m.oracleSpec.asset, m.spotPrice)
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Market End: </span>
+                      <strong className="font-mono">
+                        {new Date(m.endTs * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC
+                      </strong>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>

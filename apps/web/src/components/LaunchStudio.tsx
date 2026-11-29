@@ -23,6 +23,9 @@ import { formatUsd } from "./OracleTickerStrip";
 interface LaunchStudioProps {
   prices: Record<PulseAssetSymbol, OracleConsensusResult> | null;
   client: PmAmmClient | null;
+  collateralBalance: number | null;
+  solBalance: number | null;
+  initialMode?: "market" | "vault";
   clusterConfig: ClusterConfig;
   resolverUrl: string;
   viaResolver: boolean;
@@ -35,6 +38,9 @@ export function LaunchStudio(props: LaunchStudioProps) {
   const {
     prices,
     client,
+    collateralBalance,
+    solBalance,
+    initialMode = "market",
     clusterConfig,
     resolverUrl,
     viaResolver,
@@ -48,7 +54,10 @@ export function LaunchStudio(props: LaunchStudioProps) {
   const keeperReady = viaResolver && keeperAllowsPublic && keeperHasSol;
   const maxPublicSeedUsdc = resolverHealth?.maxPublicSeedUsdc ?? 25;
 
-  const [mode, setMode] = useState<"market" | "vault">("market");
+  const [mode, setMode] = useState<"market" | "vault">(initialMode);
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
   const [asset, setAsset] = useState<PulseAssetSymbol>("SOL");
   const [operator, setOperator] = useState<OracleOperator>(">=");
   const [strikeStr, setStrikeStr] = useState("");
@@ -377,8 +386,22 @@ export function LaunchStudio(props: LaunchStudioProps) {
                 step="any"
                 value={depositUsdcStr}
                 onChange={(e) => setDepositUsdcStr(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none"
               />
+              {authorityMode === "keeper" && Number(depositUsdcStr) > maxPublicSeedUsdc && (
+                <p className="mt-1 text-[11px] text-amber-300">
+                  Keeper caps public bootstrap liquidity at {maxPublicSeedUsdc}{" "}
+                  {clusterConfig.collateralSymbol}.
+                </p>
+              )}
+              {authorityMode === "wallet" &&
+                collateralBalance !== null &&
+                Number(depositUsdcStr) > collateralBalance && (
+                  <p className="mt-1 text-[11px] text-rose-300">
+                    Exceeds your wallet balance ({collateralBalance.toFixed(2)}{" "}
+                    {clusterConfig.collateralSymbol}).
+                  </p>
+                )}
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2">
@@ -422,15 +445,15 @@ export function LaunchStudio(props: LaunchStudioProps) {
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
-              disabled={!viaResolver || !keeperAllowsPublic}
+              disabled={!keeperReady}
               onClick={() => {
                 setAuthorityTouched(true);
                 setAuthorityMode("keeper");
               }}
-              className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
-                authorityMode === "keeper" && viaResolver
+              className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all disabled:cursor-not-allowed ${
+                authorityMode === "keeper" && keeperReady
                   ? "border-cyan-400/60 bg-cyan-500/10"
-                  : "border-slate-800 bg-slate-900/50 opacity-70"
+                  : "border-slate-800 bg-slate-900/50 opacity-60"
               }`}
             >
               <Bot className="mt-0.5 h-4 w-4 shrink-0 text-cyan-300" />
@@ -473,6 +496,12 @@ export function LaunchStudio(props: LaunchStudioProps) {
                 <div className="text-[11px] text-slate-400">
                   Signed by your connected/burner wallet (~0.04 SOL rent). You resolve
                   after expiry.
+                  {collateralBalance !== null && (
+                    <span className="mt-1 block font-mono text-[10px] text-slate-300">
+                      Wallet: {(solBalance ?? 0).toFixed(4)} SOL |{" "}
+                      {collateralBalance.toFixed(2)} {clusterConfig.collateralSymbol}
+                    </span>
+                  )}
                 </div>
               </div>
             </button>
@@ -481,24 +510,38 @@ export function LaunchStudio(props: LaunchStudioProps) {
 
         {/* Preview Strip */}
         <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5 text-xs">
-          <div className="mb-1 flex items-center justify-between">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
               <Sparkles className="h-3.5 w-3.5" /> On-Chain Market Preview
             </span>
             {mode === "market" && (
               <span className="font-mono text-cyan-300">
-                Black-Scholes Initial Seed: {(fairBps / 100).toFixed(1)}% YES
+                Black-Scholes Φ(d₂): {(fairBps / 100).toFixed(1)}% YES (σ=
+                {(ORACLE_FEEDS[asset].defaultAnnualVol * 100).toFixed(0)}%)
               </span>
             )}
           </div>
           <div className="font-mono text-[11px] text-slate-200">{previewName}</div>
         </div>
 
+        {authorityMode === "wallet" && !client && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+            Connect an Extension wallet or switch to 1-Tap Burner in the header to sign
+            direct creation transactions.
+          </div>
+        )}
+
         <button
           type="button"
-          disabled={busy}
+          disabled={
+            busy ||
+            !Number.isFinite(strike) ||
+            strike <= 0 ||
+            (authorityMode === "wallet" && !client) ||
+            (authorityMode === "keeper" && !keeperReady)
+          }
           onClick={handleSubmit}
-          className="w-full rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 py-3 text-sm font-bold text-slate-950 transition-opacity hover:opacity-95 disabled:opacity-40"
+          className="w-full rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 py-3 text-sm font-bold text-slate-950 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {busy
             ? "Submitting On-Chain..."

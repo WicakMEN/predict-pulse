@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { AnchorProvider, Wallet } from "@anchor-lang/core";
+import { AnchorProvider, Wallet, utils } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey } from "@solana/web3.js";
@@ -11,10 +11,46 @@ export interface WalletBalances {
   collateral: number;
 }
 
-export function loadOrCreateResolverKeypair(walletPath: string): {
+export function parseSecretKeyString(rawSecret: string): Keypair {
+  const trimmed = rawSecret.trim();
+  if (!trimmed) {
+    throw new Error("Secret key string is empty");
+  }
+  if (trimmed.startsWith("[")) {
+    const secret = JSON.parse(trimmed) as unknown;
+    if (
+      !Array.isArray(secret) ||
+      secret.length < 32 ||
+      secret.some((n) => typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 255)
+    ) {
+      throw new Error("Invalid JSON secret key byte array");
+    }
+    const bytes = Uint8Array.from(secret);
+    return bytes.length === 32 ? Keypair.fromSeed(bytes) : Keypair.fromSecretKey(bytes);
+  }
+  const decoded = utils.bytes.bs58.decode(trimmed);
+  if (decoded.length === 32) {
+    return Keypair.fromSeed(decoded);
+  }
+  return Keypair.fromSecretKey(decoded);
+}
+
+export function loadOrCreateResolverKeypair(
+  walletPath: string,
+  privateKeySecret?: string,
+): {
   keypair: Keypair;
   created: boolean;
+  source: "env" | "file" | "generated";
 } {
+  if (privateKeySecret && privateKeySecret.trim()) {
+    return {
+      keypair: parseSecretKeyString(privateKeySecret),
+      created: false,
+      source: "env",
+    };
+  }
+
   if (fs.existsSync(walletPath)) {
     const raw = fs.readFileSync(walletPath, "utf8").trim();
     const secret = JSON.parse(raw) as number[];
@@ -24,6 +60,7 @@ export function loadOrCreateResolverKeypair(walletPath: string): {
     return {
       keypair: Keypair.fromSecretKey(Uint8Array.from(secret)),
       created: false,
+      source: "file",
     };
   }
 
@@ -34,7 +71,7 @@ export function loadOrCreateResolverKeypair(walletPath: string): {
     JSON.stringify(Array.from(keypair.secretKey)),
     { mode: 0o600 },
   );
-  return { keypair, created: true };
+  return { keypair, created: true, source: "generated" };
 }
 
 export async function getWalletBalances(
@@ -85,6 +122,7 @@ export async function ensureDevnetResolverFunded(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ wallet: owner.toBase58() }),
+      signal: AbortSignal.timeout(8000),
     });
     const body = (await res.json().catch(() => ({}))) as {
       ok?: boolean;

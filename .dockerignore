@@ -1,0 +1,14 @@
+node_modules/
+.git/
+.env
+.env.*
+!.env.example
+resolver-wallet.json
+devnet-wallet.json
+*.keypair.json
+*.log
+*.tsbuildinfo
+packages/*/dist/
+apps/*/dist/
+apps/oracle-resolver/data/*.json
+!apps/oracle-resolver/data/.gitkeep

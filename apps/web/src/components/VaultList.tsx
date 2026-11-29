@@ -13,7 +13,9 @@ import {
   ORACLE_FEEDS,
   deriveVaultTiming,
   formatCountdown,
+  formatStrikeUsd,
   type ClusterConfig,
+  type VaultPhase,
 } from "@predict-pulse/shared";
 import {
   fetchUserVaultPositionsBatch,
@@ -28,12 +30,24 @@ interface VaultListProps {
   client: PmAmmClient | null;
   readClient: PmAmmClient;
   activePubkey: string | null;
+  collateralBalance: number | null;
+  includeAllDevnet: boolean;
   clusterConfig: ClusterConfig;
   nowSecs: number;
   onRefreshAll: () => Promise<void>;
   onOpenMarketByPda: (marketPda: string) => void;
+  onOpenLaunchVault: () => void;
+  onToggleIncludeAll: () => void;
   onNotify: (kind: "success" | "error" | "info", msg: string, txSig?: string) => void;
 }
+
+const PHASE_BADGE_CLASSES: Record<VaultPhase, string> = {
+  committing: "bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-400/30",
+  ready_to_launch: "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40",
+  launched: "bg-sky-500/15 text-sky-300 ring-1 ring-sky-400/30",
+  refundable: "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/30",
+  expired: "bg-slate-800 text-slate-400 ring-1 ring-slate-700",
+};
 
 export function VaultList(props: VaultListProps) {
   const {
@@ -41,10 +55,14 @@ export function VaultList(props: VaultListProps) {
     client,
     readClient,
     activePubkey,
+    collateralBalance,
+    includeAllDevnet,
     clusterConfig,
     nowSecs,
     onRefreshAll,
     onOpenMarketByPda,
+    onOpenLaunchVault,
+    onToggleIncludeAll,
     onNotify,
   } = props;
 
@@ -98,7 +116,7 @@ export function VaultList(props: VaultListProps) {
 
   if (vaults.length === 0) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-[#0b111c] p-8 text-center">
+      <div className="rounded-2xl border border-slate-800 bg-[#0b111c] p-10 text-center">
         <Users className="mx-auto mb-3 h-8 w-8 text-cyan-400/70" />
         <h3 className="text-base font-semibold text-white">
           No Oracle Commitment Vaults Yet
@@ -108,6 +126,24 @@ export function VaultList(props: VaultListProps) {
           liquidity, set opening YES/NO odds by commitment ratio, and automatically become
           pm-AMM LPs upon launch.
         </p>
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenLaunchVault}
+            className="rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300"
+          >
+            Create Commitment Vault
+          </button>
+          {!includeAllDevnet && (
+            <button
+              type="button"
+              onClick={onToggleIncludeAll}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            >
+              Browse All {clusterConfig.cluster} Vaults
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -142,7 +178,9 @@ export function VaultList(props: VaultListProps) {
                       {spec.asset} Vault
                     </span>
                   )}
-                  <span className="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-medium uppercase text-slate-300">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ${PHASE_BADGE_CLASSES[liveTiming.phase]}`}
+                  >
                     {liveTiming.phase.replace(/_/g, " ")}
                   </span>
                 </div>
@@ -156,7 +194,7 @@ export function VaultList(props: VaultListProps) {
 
               <h3 className="mb-1 text-sm font-bold text-white">
                 {spec
-                  ? `${spec.asset}/USD ${spec.operator} $${spec.strike}`
+                  ? `${spec.asset}/USD ${spec.operator} ${formatStrikeUsd(spec.asset, spec.strike)}`
                   : v.name}
               </h3>
               <p className="mb-3 truncate font-mono text-[10px] text-slate-500">
@@ -211,52 +249,74 @@ export function VaultList(props: VaultListProps) {
             {/* Actions */}
             <div className="space-y-2 border-t border-slate-800 pt-3">
               {!liveTiming.commitEnded && !v.state.launched && (
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={commitAmountStr}
-                    onChange={(e) =>
-                      setCommitAmounts((prev) => ({
-                        ...prev,
-                        [v.vaultPda]: e.target.value,
-                      }))
-                    }
-                    className="w-24 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 font-mono text-xs text-white"
-                  />
-                  <button
-                    type="button"
-                    disabled={busyKey === v.vaultPda || !Number.isFinite(commitAmount) || commitAmount < 1}
-                    onClick={() =>
-                      execAction(v.vaultPda, "Commit YES to Vault", () =>
-                        client!.send.vaultCommit(
-                          new PublicKey(v.vaultPda),
-                          "yes",
-                          commitAmount,
-                        ),
-                      )
-                    }
-                    className="flex-1 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-40"
-                  >
-                    Commit YES
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyKey === v.vaultPda || !Number.isFinite(commitAmount) || commitAmount < 1}
-                    onClick={() =>
-                      execAction(v.vaultPda, "Commit NO to Vault", () =>
-                        client!.send.vaultCommit(
-                          new PublicKey(v.vaultPda),
-                          "no",
-                          commitAmount,
-                        ),
-                      )
-                    }
-                    className="flex-1 rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-300 ring-1 ring-rose-400/30 hover:bg-rose-500 hover:text-white disabled:opacity-40"
-                  >
-                    Commit NO
-                  </button>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={commitAmountStr}
+                      onChange={(e) =>
+                        setCommitAmounts((prev) => ({
+                          ...prev,
+                          [v.vaultPda]: e.target.value,
+                        }))
+                      }
+                      className="w-24 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        busyKey === v.vaultPda ||
+                        !client ||
+                        !Number.isFinite(commitAmount) ||
+                        commitAmount < 1 ||
+                        (collateralBalance !== null && commitAmount > collateralBalance)
+                      }
+                      onClick={() =>
+                        execAction(v.vaultPda, "Commit YES to Vault", () =>
+                          client!.send.vaultCommit(
+                            new PublicKey(v.vaultPda),
+                            "yes",
+                            commitAmount,
+                          ),
+                        )
+                      }
+                      className="flex-1 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-40"
+                    >
+                      Commit YES
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        busyKey === v.vaultPda ||
+                        !client ||
+                        !Number.isFinite(commitAmount) ||
+                        commitAmount < 1 ||
+                        (collateralBalance !== null && commitAmount > collateralBalance)
+                      }
+                      onClick={() =>
+                        execAction(v.vaultPda, "Commit NO to Vault", () =>
+                          client!.send.vaultCommit(
+                            new PublicKey(v.vaultPda),
+                            "no",
+                            commitAmount,
+                          ),
+                        )
+                      }
+                      className="flex-1 rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-300 ring-1 ring-rose-400/30 hover:bg-rose-500 hover:text-white disabled:opacity-40"
+                    >
+                      Commit NO
+                    </button>
+                  </div>
+                  {collateralBalance !== null &&
+                    Number.isFinite(commitAmount) &&
+                    commitAmount > collateralBalance && (
+                      <div className="text-[11px] text-rose-300">
+                        Commit exceeds your available {collateralBalance.toFixed(2)}{" "}
+                        {clusterConfig.collateralSymbol}.
+                      </div>
+                    )}
                 </div>
               )}
 

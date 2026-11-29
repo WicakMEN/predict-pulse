@@ -18,6 +18,8 @@ import { loadResolverConfig, type ResolverConfig } from "../src/env";
 import { PulseKeeper, type OracleFeedProvider } from "../src/keeper";
 import { OracleAggregator, type OracleSnapshot } from "../src/oracle-aggregator";
 import { createResolverApp } from "../src/server";
+import { loadOrCreateResolverKeypair } from "../src/wallet";
+import { utils } from "@anchor-lang/core";
 
 function toQ64(val: number): BN {
   const scaled = (BigInt(Math.round(val * 1_000_000)) * (1n << 48n)) / 1_000_000n;
@@ -468,6 +470,10 @@ test("Express resolver API serves prices, markets, vaults, and validates creatio
     const port = (server.address() as AddressInfo).port;
     const base = `http://127.0.0.1:${port}`;
 
+    const rootInfo = await fetch(`${base}/`).then((r) => r.json() as Promise<Record<string, unknown>>);
+    assert.equal(rootInfo.ok, true);
+    assert.equal(rootInfo.service, "predict-pulse-oracle-resolver");
+
     const health = await fetch(`${base}/health`).then((r) => r.json() as Promise<Record<string, unknown>>);
     assert.equal(health.ok, true);
     assert.equal(health.resolverPubkey, resolver.toBase58());
@@ -607,6 +613,66 @@ test("OracleAggregator coalesces concurrent cold getSnapshot calls into a single
     assert.equal(fetchCalls, 1);
     assert.equal(a, b);
     assert.equal(b, c);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadOrCreateResolverKeypair supports RESOLVER_PRIVATE_KEY (Base58 and JSON array)", () => {
+  const kp = Keypair.generate();
+  const base58 = utils.bytes.bs58.encode(kp.secretKey);
+  const jsonArr = JSON.stringify(Array.from(kp.secretKey));
+
+  const fromB58 = loadOrCreateResolverKeypair("/nonexistent/wallet.json", base58);
+  assert.equal(fromB58.source, "env");
+  assert.equal(fromB58.created, false);
+  assert.equal(fromB58.keypair.publicKey.toBase58(), kp.publicKey.toBase58());
+
+  const fromJson = loadOrCreateResolverKeypair("/nonexistent/wallet.json", jsonArr);
+  assert.equal(fromJson.source, "env");
+  assert.equal(fromJson.keypair.publicKey.toBase58(), kp.publicKey.toBase58());
+
+  assert.throws(() => loadOrCreateResolverKeypair("/nonexistent/wallet.json", "not-valid-key"));
+});
+
+test("PulseKeeper skips foreign Commitment Vaults so third-party vaults do not drain resolver SOL", async () => {
+  const { dir, filePath } = makeTempAuditPath();
+  try {
+    const resolver = Keypair.generate().publicKey;
+    const other = Keypair.generate().publicKey;
+    const now = Math.floor(Date.now() / 1000);
+
+    const foreignVault = makeMockVault({
+      pda: Keypair.generate().publicKey,
+      authority: other,
+      name: `PULSE SOL >= $70.00 @ 15m [${now + 900}]`,
+      commitEndTs: now - 10,
+      marketEndTs: now + 900,
+      yesTotalUsdc: 10,
+      noTotalUsdc: 10,
+      minTotalUsdc: 10,
+    });
+
+    let launchCalled = false;
+    const client = makeMockClient({
+      resolverPubkey: resolver,
+      vaults: [foreignVault],
+      onLaunchVault: () => {
+        launchCalled = true;
+        return { marketId: 1, marketPda: Keypair.generate().publicKey.toBase58(), signature: "x" };
+      },
+    });
+
+    const keeper = new PulseKeeper(
+      makeTestConfig(filePath),
+      client,
+      new MockOracle(makeSnapshot()),
+      new AuditStore(filePath),
+    );
+
+    const report = await keeper.runTick();
+    assert.equal(launchCalled, false);
+    assert.equal(report.launchedVaults.length, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

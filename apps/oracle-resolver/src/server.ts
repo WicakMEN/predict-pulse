@@ -13,6 +13,21 @@ import { ensureDevnetResolverFunded } from "./wallet";
 
 const ALLOWED_OPERATORS = new Set<OracleOperator>([">=", "<=", ">", "<"]);
 
+function friendlyResolverTxError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (
+    /Attempt to debit an account|no record of a prior credit|insufficient lamports/i.test(
+      msg,
+    )
+  ) {
+    return "Resolver wallet lacks SOL for account rent/fees. Fund it via https://faucet.solana.com or use Direct Wallet Authority.";
+  }
+  if (/insufficient funds|0x1\b/i.test(msg)) {
+    return "Resolver wallet lacks collateral balance for bootstrap deposit.";
+  }
+  return msg;
+}
+
 export function createResolverApp(deps: {
   config: ResolverConfig;
   keeper: PulseKeeper;
@@ -24,6 +39,26 @@ export function createResolverApp(deps: {
 
   app.use(cors());
   app.use(express.json({ limit: "256kb" }));
+
+  app.get("/", (_req, res) => {
+    res.json({
+      ok: true,
+      service: "predict-pulse-oracle-resolver",
+      cluster: config.clusterConfig.cluster,
+      programId: config.clusterConfig.programId.toBase58(),
+      resolverPubkey: keeper.resolverPubkey.toBase58(),
+      endpoints: [
+        "/health",
+        "/api/prices",
+        "/api/markets",
+        "/api/vaults",
+        "/api/resolutions",
+        "POST /api/markets",
+        "POST /api/vaults",
+        "POST /api/keeper/tick",
+      ],
+    });
+  });
 
   app.get("/health", async (_req, res) => {
     try {
@@ -190,7 +225,7 @@ export function createResolverApp(deps: {
     } catch (err) {
       res.status(400).json({
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: friendlyResolverTxError(err),
       });
     }
   });
@@ -271,7 +306,7 @@ export function createResolverApp(deps: {
     } catch (err) {
       res.status(400).json({
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: friendlyResolverTxError(err),
       });
     }
   });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PmAmmClient, solscanTxUrl } from "@pm-amm/sdk";
 import { PublicKey } from "@solana/web3.js";
 import {
@@ -28,8 +28,12 @@ import { TradeModal } from "./components/TradeModal";
 import { VaultList } from "./components/VaultList";
 import { WalletBar, type WalletMode } from "./components/WalletBar";
 import { useBurnerWallet } from "./hooks/useBurnerWallet";
-import { getBurnerBalances, type BurnerBalances } from "./lib/burner";
-import { loadWebRuntimeConfig } from "./lib/env";
+import { fundBurner, getBurnerBalances, type BurnerBalances } from "./lib/burner";
+import {
+  loadWebRuntimeConfig,
+  setSavedRpcOverride,
+  type WebRuntimeConfig,
+} from "./lib/env";
 import {
   buildMarketViewFromAccount,
   createWalletAdapterClient,
@@ -53,8 +57,63 @@ interface ToastItem {
   txSig?: string;
 }
 
-function PredictPulseDashboard() {
-  const runtime = useMemo(() => loadWebRuntimeConfig(), []);
+interface ErrorBoundaryState {
+  error: Error | null;
+}
+
+class TerminalErrorBoundary extends Component<
+  { children: ReactNode },
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo): void {
+    // Handled via fallback recovery UI
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-[#06090f] p-6 text-slate-100">
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-[#0b111c] p-6 text-center shadow-2xl">
+            <h2 className="text-lg font-bold text-white">PredictPulse Terminal Error</h2>
+            <p className="mt-2 font-mono text-xs text-rose-300">
+              {this.state.error.message}
+            </p>
+            <div className="mt-5 flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedRpcOverride("");
+                  window.location.reload();
+                }}
+                className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+              >
+                Reset RPC &amp; Reload
+              </button>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+              >
+                Reload App
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const MARKET_PAGE_SIZE = 48;
+
+function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const { clusterConfig, resolverUrl } = runtime;
   const { connection } = useConnection();
   const anchorWallet = useAnchorWallet();
@@ -66,9 +125,11 @@ function PredictPulseDashboard() {
   const [adapterBalances, setAdapterBalances] = useState<BurnerBalances | null>(null);
 
   const [activeTab, setActiveTab] = useState<MainTab>("markets");
+  const [launchInitialMode, setLaunchInitialMode] = useState<"market" | "vault">("market");
   const [selectedAsset, setSelectedAsset] = useState<PulseAssetSymbol | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("live");
   const [includeAllDevnet, setIncludeAllDevnet] = useState(false);
+  const [visibleMarketCount, setVisibleMarketCount] = useState(MARKET_PAGE_SIZE);
 
   const [prices, setPrices] = useState<Record<PulseAssetSymbol, OracleConsensusResult> | null>(
     null,
@@ -79,11 +140,13 @@ function PredictPulseDashboard() {
   const [resolverHealth, setResolverHealth] = useState<ResolverHealthView | null>(null);
   const [viaResolver, setViaResolver] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [selectedMarketPda, setSelectedMarketPda] = useState<string | null>(null);
   const [selectedMarketFallback, setSelectedMarketFallback] = useState<PulseMarketView | null>(null);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const fetchSeqRef = useRef(0);
 
   const selectedMarket = useMemo(
     () =>
@@ -113,6 +176,8 @@ function PredictPulseDashboard() {
 
   const effectiveMode: WalletMode = clusterConfig.isMainnet ? "adapter" : walletMode;
   const activeClient = effectiveMode === "burner" ? burner.client : adapterClient;
+  const activeBalances =
+    effectiveMode === "burner" ? burner.balances : adapterBalances;
   const activePubkey =
     effectiveMode === "burner"
       ? burner.publicKey?.toBase58() ?? null
@@ -156,16 +221,34 @@ function PredictPulseDashboard() {
     }
   }, [effectiveMode, burner, refreshAdapterBalances]);
 
+  const refillAdapter = useCallback(async () => {
+    if (!anchorWallet || clusterConfig.isMainnet) return null;
+    const res = await fundBurner(connection, anchorWallet.publicKey);
+    await refreshAdapterBalances();
+    return res;
+  }, [connection, anchorWallet, clusterConfig.isMainnet, refreshAdapterBalances]);
+
   const refreshData = useCallback(async () => {
+    const seq = ++fetchSeqRef.current;
+    setRefreshing(true);
     try {
       const scope = includeAllDevnet ? "all" : "oracle";
-      const [priceOut, resolverOut] = await Promise.all([
-        fetchPricesWithFallback(resolverUrl, connection, clusterConfig),
-        fetchResolverBundle(resolverUrl, scope),
-      ]);
+      const resolverOut = await fetchResolverBundle(resolverUrl, scope);
+      if (seq !== fetchSeqRef.current) return;
+
+      const resolverClusterMatch =
+        resolverOut !== null &&
+        resolverOut.health.cluster === clusterConfig.cluster;
+      const priceOut = await fetchPricesWithFallback(
+        resolverClusterMatch ? resolverUrl : "",
+        connection,
+        clusterConfig,
+      );
+      if (seq !== fetchSeqRef.current) return;
 
       setPrices(priceOut.prices);
-      if (resolverOut) {
+
+      if (resolverOut && resolverClusterMatch) {
         setViaResolver(true);
         setResolverHealth(resolverOut.health);
         setMarkets(resolverOut.markets);
@@ -174,21 +257,27 @@ function PredictPulseDashboard() {
       } else {
         setViaResolver(false);
         setResolverHealth(null);
+        setResolutions([]);
         const direct = await fetchDirectChainBundle(
           readClient,
           priceOut.prices,
           clusterConfig,
           includeAllDevnet,
         );
+        if (seq !== fetchSeqRef.current) return;
         setMarkets(direct.markets);
         setVaults(direct.vaults);
       }
       setDataError(null);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       const msg = err instanceof Error ? err.message : String(err);
       setDataError(msg);
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [resolverUrl, connection, clusterConfig, includeAllDevnet, readClient]);
 
@@ -214,18 +303,46 @@ function PredictPulseDashboard() {
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    setVisibleMarketCount(MARKET_PAGE_SIZE);
+  }, [selectedAsset, statusFilter, includeAllDevnet]);
+
+  const assetScopedMarkets = useMemo(() => {
+    if (selectedAsset === "ALL") return markets;
+    return markets.filter((m) => m.oracleSpec?.asset === selectedAsset);
+  }, [markets, selectedAsset]);
+
+  const statusCounts = useMemo(() => {
+    let live = 0;
+    let pending = 0;
+    let resolved = 0;
+    for (const m of assetScopedMarkets) {
+      if (m.state.resolved) resolved++;
+      else if (nowSecs >= m.endTs) pending++;
+      else live++;
+    }
+    return {
+      live,
+      pending,
+      resolved,
+      all: assetScopedMarkets.length,
+    };
+  }, [assetScopedMarkets, nowSecs]);
+
   const filteredMarkets = useMemo(() => {
-    return markets.filter((m) => {
-      if (selectedAsset !== "ALL") {
-        if (!m.oracleSpec || m.oracleSpec.asset !== selectedAsset) return false;
-      }
+    return assetScopedMarkets.filter((m) => {
       const isExpired = nowSecs >= m.endTs;
       if (statusFilter === "live") return !m.state.resolved && !isExpired;
       if (statusFilter === "pending") return !m.state.resolved && isExpired;
       if (statusFilter === "resolved") return m.state.resolved;
       return true;
     });
-  }, [markets, selectedAsset, statusFilter, nowSecs]);
+  }, [assetScopedMarkets, statusFilter, nowSecs]);
+
+  const visibleMarkets = useMemo(
+    () => filteredMarkets.slice(0, visibleMarketCount),
+    [filteredMarkets, visibleMarketCount],
+  );
 
   const stats = useMemo(() => {
     const liveCount = markets.filter((m) => !m.state.resolved && nowSecs < m.endTs).length;
@@ -288,6 +405,7 @@ function PredictPulseDashboard() {
         viaResolver={viaResolver}
         onRefreshBalances={refreshBalances}
         onRefillBurner={burner.refill}
+        onRefillAdapter={refillAdapter}
         onExportBurner={burner.exportKey}
         onImportBurner={burner.importKey}
         onResetBurner={burner.reset}
@@ -333,7 +451,7 @@ function PredictPulseDashboard() {
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
               <div className="text-[10px] uppercase text-slate-500">Pool TVL</div>
               <div className="font-mono text-lg font-bold text-white tabular-nums">
-                ${stats.totalTvl.toFixed(0)}
+                ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
               </div>
             </div>
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
@@ -388,10 +506,11 @@ function PredictPulseDashboard() {
             <button
               type="button"
               onClick={() => void refreshData()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-60"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Refresh
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              {refreshing ? "Syncing..." : "Refresh"}
             </button>
           </div>
         </div>
@@ -419,23 +538,26 @@ function PredictPulseDashboard() {
               <div className="flex flex-wrap gap-1.5">
                 {(
                   [
-                    { id: "live", label: "Live Trading" },
-                    { id: "pending", label: "Pending Resolution" },
-                    { id: "resolved", label: "Resolved" },
-                    { id: "all", label: "All" },
+                    { id: "live", label: "Live Trading", count: statusCounts.live },
+                    { id: "pending", label: "Pending Resolution", count: statusCounts.pending },
+                    { id: "resolved", label: "Resolved", count: statusCounts.resolved },
+                    { id: "all", label: "All", count: statusCounts.all },
                   ] as const
                 ).map((s) => (
                   <button
                     key={s.id}
                     type="button"
                     onClick={() => setStatusFilter(s.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
                       statusFilter === s.id
                         ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
                         : "bg-slate-900/70 text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    {s.label}
+                    <span>{s.label}</span>
+                    <span className="rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+                      {s.count}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -490,20 +612,36 @@ function PredictPulseDashboard() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {filteredMarkets.map((m) => (
-                  <MarketCard
-                    key={m.marketPda}
-                    market={m}
-                    nowSecs={nowSecs}
-                    collateralSymbol={clusterConfig.collateralSymbol}
-                    onOpenTrade={(mkt) => {
-                      setSelectedMarketFallback(mkt);
-                      setSelectedMarketPda(mkt.marketPda);
-                    }}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {visibleMarkets.map((m) => (
+                    <MarketCard
+                      key={m.marketPda}
+                      market={m}
+                      nowSecs={nowSecs}
+                      collateralSymbol={clusterConfig.collateralSymbol}
+                      onOpenTrade={(mkt) => {
+                        setSelectedMarketFallback(mkt);
+                        setSelectedMarketPda(mkt.marketPda);
+                      }}
+                    />
+                  ))}
+                </div>
+                {filteredMarkets.length > visibleMarkets.length && (
+                  <div className="mt-5 text-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleMarketCount((prev) => prev + MARKET_PAGE_SIZE)
+                      }
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                    >
+                      Show More Markets ({visibleMarkets.length} of{" "}
+                      {filteredMarkets.length})
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -515,12 +653,19 @@ function PredictPulseDashboard() {
             client={activeClient}
             readClient={readClient}
             activePubkey={activePubkey}
+            collateralBalance={activeBalances?.usdc ?? null}
+            includeAllDevnet={includeAllDevnet}
             clusterConfig={clusterConfig}
             nowSecs={nowSecs}
             onRefreshAll={async () => {
               await Promise.all([refreshData(), refreshBalances()]);
             }}
             onOpenMarketByPda={handleOpenMarketByPda}
+            onOpenLaunchVault={() => {
+              setLaunchInitialMode("vault");
+              setActiveTab("launch");
+            }}
+            onToggleIncludeAll={() => setIncludeAllDevnet(true)}
             onNotify={notify}
           />
         )}
@@ -530,6 +675,9 @@ function PredictPulseDashboard() {
           <LaunchStudio
             prices={prices}
             client={activeClient}
+            collateralBalance={activeBalances?.usdc ?? null}
+            solBalance={activeBalances?.sol ?? null}
+            initialMode={launchInitialMode}
             clusterConfig={clusterConfig}
             resolverUrl={resolverUrl}
             viaResolver={viaResolver}
@@ -546,7 +694,9 @@ function PredictPulseDashboard() {
         {activeTab === "proofs" && (
           <ProofsAndMathView
             resolutions={resolutions}
+            markets={markets}
             clusterConfig={clusterConfig}
+            onOpenMarketByPda={handleOpenMarketByPda}
           />
         )}
       </main>
@@ -558,6 +708,8 @@ function PredictPulseDashboard() {
           client={activeClient}
           readClient={readClient}
           activePubkey={activePubkey}
+          collateralBalance={activeBalances?.usdc ?? null}
+          solBalance={activeBalances?.sol ?? null}
           clusterConfig={clusterConfig}
           resolverUrl={resolverUrl}
           viaResolver={viaResolver}
@@ -622,12 +774,14 @@ export function App() {
   const wallets = useMemo(() => [], []);
 
   return (
-    <ConnectionProvider endpoint={runtime.clusterConfig.rpcUrl}>
-      <WalletProvider wallets={wallets} autoConnect>
-        <WalletModalProvider>
-          <PredictPulseDashboard />
-        </WalletModalProvider>
-      </WalletProvider>
-    </ConnectionProvider>
+    <TerminalErrorBoundary>
+      <ConnectionProvider endpoint={runtime.clusterConfig.rpcUrl}>
+        <WalletProvider wallets={wallets} autoConnect>
+          <WalletModalProvider>
+            <PredictPulseDashboard runtime={runtime} />
+          </WalletModalProvider>
+        </WalletProvider>
+      </ConnectionProvider>
+    </TerminalErrorBoundary>
   );
 }

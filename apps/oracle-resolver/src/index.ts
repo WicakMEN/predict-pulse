@@ -12,14 +12,19 @@ import {
 
 async function main(): Promise<void> {
   const config = loadResolverConfig();
-  const { keypair, created } = loadOrCreateResolverKeypair(config.resolverWalletPath);
+  const { keypair, source } = loadOrCreateResolverKeypair(
+    config.resolverWalletPath,
+    config.resolverPrivateKey,
+  );
   const { connection, client } = createResolverClient(config.clusterConfig, keypair);
 
   console.log(
     `[predict-pulse] Cluster=${config.clusterConfig.cluster} RPC=${maskRpcUrl(config.clusterConfig.rpcUrl)} Program=${config.clusterConfig.programId.toBase58()}`,
   );
+  const sourceLabel =
+    source === "env" ? "from RESOLVER_PRIVATE_KEY" : source === "generated" ? "newly generated" : "loaded";
   console.log(
-    `[predict-pulse] Resolver wallet: ${keypair.publicKey.toBase58()} (${created ? "newly generated" : "loaded"})`,
+    `[predict-pulse] Resolver wallet: ${keypair.publicKey.toBase58()} (${sourceLabel})`,
   );
 
   if (!config.clusterConfig.isMainnet) {
@@ -38,9 +43,9 @@ async function main(): Promise<void> {
   const keeper = new PulseKeeper(config, client, oracle, auditStore);
 
   const app = createResolverApp({ config, keeper, oracle, auditStore });
-  const server = app.listen(config.port, () => {
+  const server = app.listen(config.port, "0.0.0.0", () => {
     console.log(
-      `[predict-pulse] Oracle Resolver API listening on http://localhost:${config.port}`,
+      `[predict-pulse] Oracle Resolver API listening on http://0.0.0.0:${config.port}`,
     );
   });
 

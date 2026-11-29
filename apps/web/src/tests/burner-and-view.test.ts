@@ -126,10 +126,32 @@ test("buildMarketViewFromAccount parses oracle spec and computes fair BS price",
   assert.ok(Math.abs(view.state.price - 0.5) < 0.01);
 });
 
-test("formatOnChainError maps Anchor custom errors cleanly", () => {
+test("formatOnChainError maps Anchor custom errors and common Solana runtime errors cleanly", () => {
   const msg = formatOnChainError(new Error("custom program error: 0x1777"));
   assert.match(msg, /SlippageExceeded/i);
+
+  const noSol = formatOnChainError(
+    new Error("Attempt to debit an account but found no record of a prior credit."),
+  );
+  assert.match(noSol, /faucet\.solana\.com/i);
+
+  const rejected = formatOnChainError(new Error("User rejected the request."));
+  assert.match(rejected, /cancelled/i);
+
+  const rateLimited = formatOnChainError(new Error("429 Too Many Requests"));
+  assert.match(rateLimited, /429/);
+
   assert.ok(Connection);
+});
+
+test("importBurner accepts JSON secret byte arrays and rejects empty inputs", () => {
+  const store = new MemoryStorage();
+  const kp = Keypair.generate();
+  const jsonBytes = JSON.stringify(Array.from(kp.secretKey));
+  const imported = importBurner(jsonBytes, "json-burner", store);
+  assert.equal(imported.publicKey.toBase58(), kp.publicKey.toBase58());
+  assert.throws(() => importBurner("   ", "json-burner", store));
+  assert.throws(() => importBurner("[1,2,3]", "json-burner", store));
 });
 
 test("formatMicroFloor preserves exact 6dp balances without rounding up", () => {

@@ -47,6 +47,17 @@ export function formatStrikePrice(asset: PulseAssetSymbol, strike: number): stri
   return trimmedFrac.length > 0 ? `${intPart}.${trimmedFrac}` : intPart;
 }
 
+export function formatStrikeUsd(asset: PulseAssetSymbol, strike: number): string {
+  if (!Number.isFinite(strike) || strike <= 0) return "$—";
+  const feed = ORACLE_FEEDS[asset];
+  const minDec = feed.priceDecimals;
+  const maxDec = Math.max(minDec, 6);
+  return `$${strike.toLocaleString("en-US", {
+    minimumFractionDigits: minDec,
+    maximumFractionDigits: maxDec,
+  })}`;
+}
+
 /**
  * Encodes an oracle-resolvable micro-market rule deterministically inside the
  * on-chain 1..64 byte `MarketAccount.name` field so ANY verifier can check
@@ -67,6 +78,9 @@ export function formatPulseMarketName(params: {
   }
   const windowLabel = formatDurationLabel(durationSecs);
   const strikeStr = formatStrikePrice(asset, strike);
+  if (Number(strikeStr) <= 0) {
+    throw new Error(`Strike price too small to encode: ${strike}`);
+  }
   const tsSuffix = endTs && Number.isFinite(endTs) ? ` [${Math.floor(endTs)}]` : "";
   const candidate = `PULSE ${asset} ${operator} $${strikeStr} @ ${windowLabel}${tsSuffix}`;
   const byteLen = new TextEncoder().encode(candidate).length;
@@ -118,9 +132,9 @@ export function parseOracleMarketName(
     };
   }
 
-  // Natural format support: e.g. "SOL/USD >= $84.80", "Will BTC > $60,000?", "AC SOL>70.25", "BTC>=64k 11/17"
+  // Natural format support: e.g. "SOL/USD >= $84.80", "SOL-USD >= $70", "Will BTC > $60,000?", "AC SOL>70.25", "BTC>=64k 11/17"
   const naturalRe =
-    /\b(SOL|BTC|ETH|JUP)(?:\/USD)?\s*(>=|<=|>|<)\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)([kK])?(?![a-zA-Z])/i;
+    /\b(SOL|BTC|ETH|JUP)(?:[\/-]USD[CT]?)?\s*(>=|<=|>|<)\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)([kK])?(?![a-zA-Z])/i;
   const m2 = name.match(naturalRe);
   if (m2) {
     const assetUpper = m2[1].toUpperCase();
