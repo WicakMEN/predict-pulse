@@ -382,15 +382,204 @@
 
 .wallet-adapter-modal-wrapper {
   background: #111218 !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
-  border-radius: 1rem !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  border-radius: 1.25rem !important;
+  padding-bottom: 1rem !important;
+  box-shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.78) !important;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif !important;
+  overflow: hidden !important;
+}
+
+.wallet-adapter-modal-overlay {
+  background: rgba(3, 6, 14, 0.72) !important;
+  backdrop-filter: blur(6px) !important;
+}
+
+.wallet-adapter-modal-title {
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif !important;
+  font-size: 1.15rem !important;
+  font-weight: 700 !important;
+  line-height: 1.35 !important;
+  padding: 28px 44px 18px !important;
+  color: #f8fafc !important;
+}
+
+.wallet-adapter-modal-button-close {
+  top: 14px !important;
+  right: 14px !important;
+  padding: 8px !important;
+  background: #1c1f2b !important;
+  transition: background-color 150ms ease !important;
+}
+
+.wallet-adapter-modal-button-close svg {
+  fill: #94a3b8 !important;
+}
+
+.wallet-adapter-modal-button-close:hover {
+  background: #282d3e !important;
+}
+
+.wallet-adapter-modal-button-close:hover svg {
+  fill: #ffffff !important;
+}
+
+.wallet-adapter-modal-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  padding: 0 16px !important;
+  margin: 0 0 8px 0 !important;
+  box-sizing: border-box !important;
+}
+
+.wallet-adapter-modal-list .wallet-adapter-button {
+  background: #171a24 !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 0.75rem !important;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif !important;
+  font-size: 0.92rem !important;
+  font-weight: 600 !important;
+  height: 50px !important;
+  line-height: 50px !important;
+  padding: 0 14px !important;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease !important;
+}
+
+.wallet-adapter-modal-list .wallet-adapter-button:not([disabled]):hover {
+  background: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(52, 211, 153, 0.4) !important;
+}
+
+.wallet-adapter-modal-list .wallet-adapter-button span {
+  opacity: 1 !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  line-height: 1.2 !important;
+  padding: 3px 8px !important;
+  border-radius: 9999px !important;
+  color: #34d399 !important;
+  background: rgba(16, 185, 129, 0.16) !important;
+}
+
+.wallet-adapter-modal-list-more {
+  color: #a1a1aa !important;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  padding: 8px 18px 8px !important;
+}
+
+.wallet-adapter-modal-list-more svg {
+  fill: #a1a1aa !important;
+}
+
+.wallet-adapter-modal-middle-button {
+  background: #10b981 !important;
+  color: #03150e !important;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif !important;
+  font-weight: 700 !important;
+  font-size: 0.9rem !important;
+  border-radius: 0.75rem !important;
+}
+
+.wallet-adapter-dropdown-list {
+  background: #141720 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 0.85rem !important;
   font-family: "Plus Jakarta Sans", system-ui, sans-serif !important;
 }
 
+.wallet-adapter-dropdown-list-item {
+  color: #f8fafc !important;
+  font-size: 12.5px !important;
+  border-radius: 0.5rem !important;
+}
+
+.wallet-adapter-dropdown-list-item:not([disabled]):hover {
+  background: rgba(16, 185, 129, 0.15) !important;
+  color: #34d399 !important;
+}
+
+/* Crisp text selection highlight in both Dark & Light modes */
+::selection {
+  background-color: rgba(16, 185, 129, 0.36);
+  color: #ffffff;
+}
+
+:root[data-theme="light"] ::selection {
+  background-color: #059669 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+
+/* Daylight Light Mode Wallet Adapter Overrides (prevents white-on-white invisible text) */
 :root[data-theme="light"] .wallet-adapter-modal-wrapper {
   background: #ffffff !important;
   color: #0f172a !important;
-  border-color: rgba(15, 23, 42, 0.14) !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 24px 64px -18px rgba(15, 23, 42, 0.28) !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-title {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-button-close {
+  background: #f1f5f9 !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-button-close:hover {
+  background: #e2e8f0 !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-button-close svg {
+  fill: #475569 !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-button-close:hover svg {
+  fill: #0f172a !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-list .wallet-adapter-button {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-list .wallet-adapter-button:not([disabled]):hover {
+  background: #ecfdf5 !important;
+  border-color: rgba(5, 150, 105, 0.45) !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-list .wallet-adapter-button span {
+  color: #047857 !important;
+  background: rgba(16, 185, 129, 0.14) !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-list-more {
+  color: #334155 !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-modal-list-more svg {
+  fill: #334155 !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-dropdown-list {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.25) !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-dropdown-list-item {
+  color: #0f172a !important;
+}
+
+:root[data-theme="light"] .wallet-adapter-dropdown-list-item:not([disabled]):hover {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
