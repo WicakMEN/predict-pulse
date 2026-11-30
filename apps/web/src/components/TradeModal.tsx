@@ -69,6 +69,14 @@ interface TradeModalProps {
   initialDirection?: SwapDirection;
   initialAmountStr?: string;
   onClose: () => void;
+  onTradeRecorded?: (rec: {
+    marketPda: string;
+    question: string;
+    action: "bet_yes" | "bet_no" | "claim";
+    stakeUsdc: number;
+    estTokens: number;
+    txSig: string;
+  }) => void;
   onSuccess: () => Promise<void>;
   onNotify: (kind: "success" | "error" | "info", msg: string, txSig?: string) => void;
 }
@@ -100,6 +108,7 @@ export function TradeModal(props: TradeModalProps) {
     initialDirection,
     initialAmountStr,
     onClose,
+    onTradeRecorded,
     onSuccess,
     onNotify,
   } = props;
@@ -348,6 +357,14 @@ export function TradeModal(props: TradeModalProps) {
         multiplier: stakeNum > 0 ? `${(outNum / stakeNum).toFixed(2)}x` : undefined,
         txSig: sig,
       });
+      onTradeRecorded?.({
+        marketPda: market.marketPda,
+        question: humanQuestion,
+        action: direction === "usdcToYes" ? "bet_yes" : "bet_no",
+        stakeUsdc: stakeNum,
+        estTokens: outNum,
+        txSig: sig,
+      });
       setConfettiKey((k) => k + 1);
     }
   };
@@ -391,6 +408,14 @@ export function TradeModal(props: TradeModalProps) {
         sideLabel: winner.toUpperCase(),
         amountUsdc: `${claimedAmt.toFixed(2)} ${winner.toUpperCase()}`,
         payoutUsdc: `${claimedAmt.toFixed(2)} ${clusterConfig.collateralSymbol}`,
+        txSig: sig,
+      });
+      onTradeRecorded?.({
+        marketPda: market.marketPda,
+        question: humanQuestion,
+        action: "claim",
+        stakeUsdc: 0,
+        estTokens: claimedAmt,
         txSig: sig,
       });
       setConfettiKey((k) => k + 1);

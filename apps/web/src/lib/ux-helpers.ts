@@ -369,19 +369,19 @@ export function buildShareToXUrl(params: ShareToXParams): string {
   return `https://twitter.com/intent/tweet?${search.toString()}`;
 }
 
-export type UiTheme = "aurora" | "light" | "obsidian";
+export type UiTheme = "dark" | "light";
 
 export const UI_THEME_STORAGE_KEY = "predict_pulse_ui_theme";
 export const CURSOR_FX_STORAGE_KEY = "predict_pulse_cursor_fx";
+export const ONBOARDING_GATE_STORAGE_KEY = "predict_pulse_entered_v2";
 
 export function getSavedUiTheme(storage?: SimpleStorageLike): UiTheme {
   try {
     const store = storage ?? globalThis.localStorage;
     const val = store?.getItem(UI_THEME_STORAGE_KEY);
-    if (val === "aurora" || val === "light" || val === "obsidian") return val;
-    return "aurora";
+    return val === "light" ? "light" : "dark";
   } catch {
-    return "aurora";
+    return "dark";
   }
 }
 
@@ -389,6 +389,27 @@ export function setSavedUiTheme(theme: UiTheme, storage?: SimpleStorageLike): vo
   try {
     const store = storage ?? globalThis.localStorage;
     store?.setItem(UI_THEME_STORAGE_KEY, theme);
+  } catch {
+    // ignore storage limits
+  }
+}
+
+export function getHasEnteredDashboard(storage?: SimpleStorageLike): boolean {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    return store?.getItem(ONBOARDING_GATE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setHasEnteredDashboard(
+  entered: boolean,
+  storage?: SimpleStorageLike,
+): void {
+  try {
+    const store = storage ?? globalThis.localStorage;
+    store?.setItem(ONBOARDING_GATE_STORAGE_KEY, entered ? "1" : "0");
   } catch {
     // ignore storage limits
   }

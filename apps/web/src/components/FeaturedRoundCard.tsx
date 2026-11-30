@@ -34,6 +34,14 @@ interface FeaturedRoundCardProps {
     direction: SwapDirection,
     amountStr: string,
   ) => void;
+  onTradeRecorded?: (rec: {
+    marketPda: string;
+    question: string;
+    action: "bet_yes" | "bet_no";
+    stakeUsdc: number;
+    estTokens: number;
+    txSig: string;
+  }) => void;
   onSuccess: () => Promise<void>;
   onNotify: (kind: "success" | "error" | "info", msg: string, txSig?: string) => void;
 }
@@ -51,6 +59,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
     nowSecs,
     viewMode,
     onOpenModal,
+    onTradeRecorded,
     onSuccess,
     onNotify,
   } = props;
@@ -136,6 +145,14 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
         multiplier: `${(quote.out / 1_000_000 / betNum).toFixed(2)}x`,
         txSig: sig,
       });
+      onTradeRecorded?.({
+        marketPda: market.marketPda,
+        question,
+        action: dir === "usdcToYes" ? "bet_yes" : "bet_no",
+        stakeUsdc: betNum,
+        estTokens: quote.out / 1_000_000,
+        txSig: sig,
+      });
       setConfettiKey((k) => k + 1);
       onNotify("success", `${sideLabel} placed on ${spec?.asset ?? "market"}!`, sig);
       await onSuccess();
@@ -161,7 +178,10 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
       : null;
 
   return (
-    <div className="pp-spotlight relative overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14161f] p-4 shadow-2xl">
+    <div
+      data-tour="hot-round"
+      className="pp-spotlight relative overflow-hidden rounded-2xl border border-white/[0.1] bg-[#14161f] p-4 shadow-2xl"
+    >
       <ConfettiBurst burstKey={confettiKey} />
       {/* Header strip */}
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">

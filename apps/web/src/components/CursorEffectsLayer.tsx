@@ -189,9 +189,7 @@ export function CursorEffectsLayer({ theme, enabled }: CursorEffectsLayerProps) 
   const haloBackground =
     theme === "light"
       ? "radial-gradient(circle, rgba(16,185,129,0.16) 0%, rgba(14,165,233,0.12) 38%, rgba(139,92,246,0.06) 62%, transparent 74%)"
-      : theme === "aurora"
-        ? "radial-gradient(circle, rgba(16,185,129,0.14) 0%, rgba(56,189,248,0.11) 36%, rgba(139,92,246,0.08) 60%, transparent 74%)"
-        : "radial-gradient(circle, rgba(16,185,129,0.11) 0%, rgba(56,189,248,0.07) 42%, transparent 72%)";
+      : "radial-gradient(circle, rgba(16,185,129,0.14) 0%, rgba(56,189,248,0.11) 36%, rgba(139,92,246,0.08) 60%, transparent 74%)";
 
   return (
     <>

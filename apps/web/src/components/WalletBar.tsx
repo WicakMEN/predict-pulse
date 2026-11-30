@@ -3,11 +3,13 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import {
   Activity,
+  Bell,
   Check,
+  Compass,
   Copy,
   Download,
   ExternalLink,
-  HelpCircle,
+  Home,
   KeyRound,
   Moon,
   MousePointer2,
@@ -48,9 +50,12 @@ interface WalletBarProps {
   resolverHealth: ResolverHealthView | null;
   viaResolver: boolean;
   uiTheme: UiTheme;
-  onCycleTheme: () => void;
+  onSetTheme: (theme: UiTheme) => void;
   cursorFxEnabled: boolean;
   onToggleCursorFx: () => void;
+  unreadNotifsCount?: number;
+  onOpenActivity?: () => void;
+  onReplayIntro?: () => void;
   onRefreshBalances: () => Promise<void>;
   onRefillBurner: () => Promise<FundBurnerResult | null>;
   onRefillAdapter?: () => Promise<FundBurnerResult | null>;
@@ -75,9 +80,12 @@ export function WalletBar(props: WalletBarProps) {
     resolverHealth,
     viaResolver,
     uiTheme,
-    onCycleTheme,
+    onSetTheme,
     cursorFxEnabled,
     onToggleCursorFx,
+    unreadNotifsCount = 0,
+    onOpenActivity,
+    onReplayIntro,
     onRefreshBalances,
     onRefillBurner,
     onRefillAdapter,
@@ -175,11 +183,11 @@ export function WalletBar(props: WalletBarProps) {
 
   return (
     <>
-      <header className="border-b border-white/[0.08] bg-[#090a0f]/90 backdrop-blur-xl md:sticky md:top-0 md:z-30">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <header className="border-b border-white/[0.08] bg-[#090d16]/95 backdrop-blur-xl md:sticky md:top-0 md:z-30">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
           {/* Brand + Cluster Status */}
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-400/35">
+          <div data-tour="network-wallet" className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-400/35">
               <Activity className="h-5 w-5 text-emerald-400" />
             </div>
             <div>
@@ -235,54 +243,94 @@ export function WalletBar(props: WalletBarProps) {
             </div>
           </div>
 
-          {/* Wallet, Theme & Guide Controls */}
+          {/* Wallet, Activity Bell, Direct Light/Dark & Bubble Tour Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onCycleTheme}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-cyan-400/40 hover:text-white active:scale-[0.98]"
-              title="Switch theme: Aurora (Luminous) -> Daylight (Light) -> Obsidian (Dark)"
-            >
-              {uiTheme === "light" ? (
-                <Sun className="h-3.5 w-3.5 text-amber-400" />
-              ) : uiTheme === "obsidian" ? (
-                <Moon className="h-3.5 w-3.5 text-cyan-300" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
-              )}
-              <span className="capitalize">
-                {uiTheme === "light"
-                  ? "Daylight"
-                  : uiTheme === "obsidian"
-                    ? "Obsidian"
-                    : "Aurora"}
-              </span>
-            </button>
+            <div data-tour="theme-activity" className="flex flex-wrap items-center gap-1.5">
+              {/* Direct 2-Mode Dark <-> Light Switcher */}
+              <div
+                className="flex rounded-lg bg-zinc-900/90 p-0.5 ring-1 ring-white/[0.1]"
+                role="group"
+                aria-label="Theme switcher"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSetTheme("dark")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-all ${
+                    uiTheme === "dark"
+                      ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                  title="Dark Mode"
+                >
+                  <Moon className="h-3 w-3" /> Dark
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSetTheme("light")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-all ${
+                    uiTheme === "light"
+                      ? "bg-amber-400/25 text-amber-300 ring-1 ring-amber-400/40"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                  title="Light Mode"
+                >
+                  <Sun className="h-3 w-3" /> Light
+                </button>
+              </div>
 
-            <button
-              type="button"
-              onClick={onToggleCursorFx}
-              className={`hidden sm:inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all active:scale-[0.98] ${
-                cursorFxEnabled
-                  ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
-                  : "border-white/[0.1] bg-zinc-900/90 text-zinc-400 hover:text-white"
-              }`}
-              title="Toggle cursor sparkle & spotlight animation"
-            >
-              <MousePointer2 className="h-3.5 w-3.5" />
-            </button>
-
-            {onOpenGuide && (
               <button
                 type="button"
-                onClick={onOpenGuide}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-emerald-400/40 hover:text-white active:scale-[0.98]"
-                title="How to Play & Real USDC Escrow Guide"
+                onClick={onToggleCursorFx}
+                className={`hidden sm:inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold transition-all active:scale-[0.98] ${
+                  cursorFxEnabled
+                    ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                    : "border-white/[0.1] bg-zinc-900/90 text-zinc-400 hover:text-white"
+                }`}
+                title="Toggle cursor sparkle & spotlight animation"
               >
-                <HelpCircle className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Guide</span>
+                <MousePointer2 className="h-3.5 w-3.5" />
               </button>
-            )}
+
+              {onOpenActivity && (
+                <button
+                  type="button"
+                  onClick={onOpenActivity}
+                  className="relative inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-cyan-400/40 hover:text-white active:scale-[0.98]"
+                  title="Notifikasi Menang/Kalah & Riwayat Akun"
+                >
+                  <Bell className="h-3.5 w-3.5 text-cyan-300" />
+                  <span className="hidden md:inline">History</span>
+                  {unreadNotifsCount > 0 && (
+                    <span className="inline-flex min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white tabular-nums">
+                      {unreadNotifsCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {onOpenGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenGuide}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-emerald-400/40 hover:text-white active:scale-[0.98]"
+                  title="Interactive Bubble Guide"
+                >
+                  <Compass className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Tour</span>
+                </button>
+              )}
+
+              {onReplayIntro && (
+                <button
+                  type="button"
+                  onClick={onReplayIntro}
+                  className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2 py-1.5 text-xs font-semibold text-zinc-300 transition-all hover:border-white/[0.2] hover:text-white active:scale-[0.98]"
+                  title="Lihat Halaman Awal / Intro"
+                >
+                  <Home className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
             {!clusterConfig.isMainnet && (
               <div className="flex rounded-lg bg-slate-900/90 p-0.5 ring-1 ring-slate-800">
                 <button

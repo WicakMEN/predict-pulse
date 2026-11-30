@@ -7,7 +7,7 @@ import {
   useAnchorWallet,
   useConnection,
 } from "@solana/wallet-adapter-react";
-import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
+import { WalletModalProvider, useWalletModal } from "@solana/wallet-adapter-react-ui";
 import "@solana/wallet-adapter-react-ui/styles.css";
 import {
   Activity,
@@ -21,25 +21,29 @@ import {
   Sparkles,
   Trophy,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import type { OracleConsensusResult, PulseAssetSymbol } from "@predict-pulse/shared";
+import { ActivityDrawer } from "./components/ActivityDrawer";
+import { CoachmarkTour } from "./components/CoachmarkTour";
 import { ConfettiBurst } from "./components/ConfettiBurst";
 import { CursorEffectsLayer } from "./components/CursorEffectsLayer";
 import { FeaturedRoundCard } from "./components/FeaturedRoundCard";
 import { LaunchStudio } from "./components/LaunchStudio";
 import { MarketCard } from "./components/MarketCard";
+import { OnboardingLanding } from "./components/OnboardingLanding";
 import { OracleTickerStrip } from "./components/OracleTickerStrip";
 import { ProofsAndMathView } from "./components/ProofsAndMathView";
 import { TractionStatsPanel } from "./components/TractionStatsPanel";
 import { TradeModal } from "./components/TradeModal";
 import { VaultList } from "./components/VaultList";
 import { WalletBar, type WalletMode } from "./components/WalletBar";
-import { WelcomeGuideModal } from "./components/WelcomeGuideModal";
 import { useBurnerWallet } from "./hooks/useBurnerWallet";
 import { fundBurner, getBurnerBalances, type BurnerBalances } from "./lib/burner";
 import {
   loadWebRuntimeConfig,
+  setSavedClusterOverride,
   setSavedRpcOverride,
   type WebRuntimeConfig,
 } from "./lib/env";
@@ -63,11 +67,13 @@ import {
 } from "./lib/market-client";
 import {
   formatHumanMarketQuestion,
+  getHasEnteredDashboard,
   getOnboardingDismissed,
   getSavedCursorFx,
   getSavedUiMode,
   getSavedUiTheme,
   selectFeaturedMarket,
+  setHasEnteredDashboard,
   setOnboardingDismissed,
   setSavedCursorFx,
   setSavedUiMode,
@@ -75,6 +81,14 @@ import {
   type UiTheme,
   type UiViewMode,
 } from "./lib/ux-helpers";
+import {
+  buildAccountActivitySummary,
+  getSeenNotificationIds,
+  loadWalletTrades,
+  markNotificationsSeen,
+  recordWalletTrade,
+  type WalletTradeRecord,
+} from "./lib/wallet-history";
 
 type MainTab = "markets" | "vaults" | "launch" | "traction" | "proofs";
 type StatusFilter = "live" | "pending" | "resolved" | "all";
@@ -146,6 +160,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const { clusterConfig, resolverUrl } = runtime;
   const { connection } = useConnection();
   const anchorWallet = useAnchorWallet();
+  const { setVisible: setWalletModalVisible } = useWalletModal();
 
   const [walletMode, setWalletMode] = useState<WalletMode>(
     clusterConfig.isMainnet ? "adapter" : "burner",
@@ -153,11 +168,13 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const burner = useBurnerWallet(clusterConfig);
   const [adapterBalances, setAdapterBalances] = useState<BurnerBalances | null>(null);
 
+  const [hasEntered, setHasEntered] = useState<boolean>(() => getHasEnteredDashboard());
   const [activeTab, setActiveTab] = useState<MainTab>("markets");
   const [viewMode, setViewMode] = useState<UiViewMode>(() => getSavedUiMode());
   const [uiTheme, setUiTheme] = useState<UiTheme>(() => getSavedUiTheme());
   const [cursorFxEnabled, setCursorFxEnabled] = useState<boolean>(() => getSavedCursorFx());
-  const [showGuide, setShowGuide] = useState(false);
+  const [showTour, setShowTour] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
   const [onboardingDismissed, setOnboardingHidden] = useState(() =>
     getOnboardingDismissed(),
   );
@@ -166,6 +183,8 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     unclaimedWins: [],
     totalUnclaimedUsdc: 0,
   });
+  const [walletTrades, setWalletTrades] = useState<WalletTradeRecord[]>([]);
+  const [seenNotifIds, setSeenNotifIds] = useState<Set<string>>(() => new Set());
   const [claimingPda, setClaimingPda] = useState<string | null>(null);
   const [claimConfettiKey, setClaimConfettiKey] = useState(0);
   const [launchInitialMode, setLaunchInitialMode] = useState<"market" | "vault">("market");
@@ -173,6 +192,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("live");
   const [includeAllDevnet, setIncludeAllDevnet] = useState(false);
   const [visibleMarketCount, setVisibleMarketCount] = useState(MARKET_PAGE_SIZE);
+  const announcedResolvedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     document.documentElement.dataset.theme = uiTheme;
@@ -180,10 +200,8 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     setSavedUiTheme(uiTheme);
   }, [uiTheme]);
 
-  const handleCycleTheme = useCallback(() => {
-    setUiTheme((prev) =>
-      prev === "aurora" ? "light" : prev === "light" ? "obsidian" : "aurora",
-    );
+  const handleToggleTheme = useCallback(() => {
+    setUiTheme((prev) => (prev === "light" ? "dark" : "light"));
   }, []);
 
   const handleToggleCursorFx = useCallback(() => {
@@ -428,6 +446,87 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     void refreshWalletHoldings();
   }, [refreshWalletHoldings]);
 
+  useEffect(() => {
+    setWalletTrades(loadWalletTrades(activePubkey, clusterConfig.cluster));
+    setSeenNotifIds(getSeenNotificationIds(activePubkey, clusterConfig.cluster));
+    announcedResolvedRef.current = new Set();
+  }, [activePubkey, clusterConfig.cluster]);
+
+  const handleRecordTrade = useCallback(
+    (rec: {
+      marketPda: string;
+      question: string;
+      action: "bet_yes" | "bet_no" | "claim";
+      stakeUsdc: number;
+      estTokens: number;
+      txSig: string;
+    }) => {
+      if (!activePubkey) return;
+      const updated = recordWalletTrade({
+        ...rec,
+        pubkey: activePubkey,
+        cluster: clusterConfig.cluster,
+      });
+      setWalletTrades(updated);
+    },
+    [activePubkey, clusterConfig.cluster],
+  );
+
+  const accountActivity = useMemo(
+    () =>
+      buildAccountActivitySummary({
+        trades: walletTrades,
+        holdings: walletHoldings,
+        markets,
+        seenIds: seenNotifIds,
+        collateralSymbol: clusterConfig.collateralSymbol,
+      }),
+    [
+      walletTrades,
+      walletHoldings,
+      markets,
+      seenNotifIds,
+      clusterConfig.collateralSymbol,
+    ],
+  );
+
+  // Detect live round settlements for active user positions and fire instant Win/Loss alerts
+  useEffect(() => {
+    if (markets.length === 0) return;
+    if (announcedResolvedRef.current.size === 0) {
+      for (const m of markets) {
+        if (m.state.resolved) announcedResolvedRef.current.add(m.marketPda);
+      }
+      return;
+    }
+    for (const item of accountActivity.items) {
+      if (
+        (item.status === "WON_UNCLAIMED" || item.status === "LOST") &&
+        !announcedResolvedRef.current.has(item.marketPda)
+      ) {
+        announcedResolvedRef.current.add(item.marketPda);
+        if (item.status === "WON_UNCLAIMED") {
+          setClaimConfettiKey((k) => k + 1);
+          notify(
+            "success",
+            `🏆 You WON +${item.tokensHeldOrWon.toFixed(2)} ${clusterConfig.collateralSymbol} on "${item.question}"! Tap Claim in the banner or 🔔 History.`,
+          );
+        } else {
+          notify(
+            "info",
+            `Round Ended: "${item.question}" settled ${item.market?.state.winner?.toUpperCase() ?? "other side"}. View in 🔔 History.`,
+          );
+        }
+      }
+    }
+  }, [accountActivity.items, markets, clusterConfig.collateralSymbol, notify]);
+
+  const handleMarkAllNotifsRead = useCallback(() => {
+    const ids = accountActivity.notifications.map((n) => n.id);
+    markNotificationsSeen(activePubkey, clusterConfig.cluster, ids);
+    setSeenNotifIds(new Set(ids));
+  }, [accountActivity.notifications, activePubkey, clusterConfig.cluster]);
+
   const handleQuickClaimWin = useCallback(
     async (win: UnclaimedMarketWin) => {
       if (!activeClient) {
@@ -439,6 +538,14 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         const sig = await activeClient.send.claimWinnings(
           new PublicKey(win.market.marketPda),
         );
+        handleRecordTrade({
+          marketPda: win.market.marketPda,
+          question: formatHumanMarketQuestion(win.market.oracleSpec, win.market.name),
+          action: "claim",
+          stakeUsdc: 0,
+          estTokens: win.winningTokens,
+          txSig: sig,
+        });
         setClaimConfettiKey((k) => k + 1);
         notify(
           "success",
@@ -462,6 +569,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     [
       activeClient,
       clusterConfig.collateralSymbol,
+      handleRecordTrade,
       notify,
       refreshData,
       refreshBalances,
@@ -577,6 +685,44 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     void refreshData(true);
   };
 
+  if (!hasEntered) {
+    return (
+      <>
+        <CursorEffectsLayer theme={uiTheme} enabled={cursorFxEnabled} />
+        <OnboardingLanding
+          uiTheme={uiTheme}
+          isMainnetConfigured={clusterConfig.isMainnet}
+          onToggleTheme={handleToggleTheme}
+          onEnterDemo={(withTour) => {
+            if (clusterConfig.isMainnet) {
+              setHasEnteredDashboard(true);
+              setSavedClusterOverride("devnet");
+              window.location.reload();
+              return;
+            }
+            setHasEnteredDashboard(true);
+            setHasEntered(true);
+            if (withTour) {
+              setTimeout(() => setShowTour(true), 350);
+            }
+          }}
+          onSwitchAndEnterReal={(targetCluster) => {
+            setHasEnteredDashboard(true);
+            setSavedClusterOverride(targetCluster);
+            window.location.reload();
+          }}
+          onEnterRealConnected={(withTour) => {
+            setHasEnteredDashboard(true);
+            setHasEntered(true);
+            if (withTour) {
+              setTimeout(() => setShowTour(true), 350);
+            }
+          }}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="pp-canvas-bg min-h-screen text-zinc-100">
       <CursorEffectsLayer theme={uiTheme} enabled={cursorFxEnabled} />
@@ -595,16 +741,19 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         resolverHealth={resolverHealth}
         viaResolver={viaResolver}
         uiTheme={uiTheme}
-        onCycleTheme={handleCycleTheme}
+        onSetTheme={setUiTheme}
         cursorFxEnabled={cursorFxEnabled}
         onToggleCursorFx={handleToggleCursorFx}
+        unreadNotifsCount={accountActivity.unreadCount}
+        onOpenActivity={() => setShowActivity(true)}
+        onReplayIntro={() => setHasEntered(false)}
         onRefreshBalances={refreshBalances}
         onRefillBurner={burner.refill}
         onRefillAdapter={refillAdapter}
         onExportBurner={burner.exportKey}
         onImportBurner={burner.importKey}
         onResetBurner={burner.reset}
-        onOpenGuide={() => setShowGuide(true)}
+        onOpenGuide={() => setShowTour(true)}
         onNotify={(k, m) => notify(k, m)}
       />
 
@@ -615,9 +764,49 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       />
 
       <main className="mx-auto max-w-7xl px-4 py-6">
+        {/* Mainnet Login Gate Reminder if disconnected */}
+        {clusterConfig.isMainnet && !anchorWallet && (
+          <div className="pp-animate-panel mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4 text-xs shadow-lg">
+            <div className="flex items-center gap-2.5">
+              <Wallet className="h-5 w-5 shrink-0 text-amber-300" />
+              <div>
+                <div className="font-bold text-white">
+                  Login Wallet Diperlukan untuk Mode Real USDC (Mainnet-Beta)
+                </div>
+                <div className="text-zinc-300">
+                  Hubungkan Phantom / Solflare untuk trading dengan uang asli, atau kembali ke
+                  Free Demo (tanpa login).
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setWalletModalVisible(true)}
+                className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300"
+              >
+                Connect Wallet
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedClusterOverride("devnet");
+                  window.location.reload();
+                }}
+                className="rounded-xl border border-white/[0.12] bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
+              >
+                Gunakan Free Demo (Devnet)
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Hero / Featured Hot Round */}
         {viewMode === "simple" ? (
-          <section className="pp-spotlight mb-5 grid grid-cols-1 gap-5 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:grid-cols-12 lg:items-center">
+          <section
+            data-tour={!featuredMarket ? "hot-round" : undefined}
+            className="pp-spotlight mb-5 grid grid-cols-1 gap-5 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:grid-cols-12 lg:items-center"
+          >
             <div className={featuredMarket ? "space-y-3 lg:col-span-6" : "space-y-3 lg:col-span-12"}>
               <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
                 <Flame className="h-3.5 w-3.5" />
@@ -678,18 +867,18 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 <span className="text-zinc-600">•</span>
                 <button
                   type="button"
-                  onClick={() => setShowGuide(true)}
+                  onClick={() => setShowTour(true)}
                   className="text-zinc-300 hover:text-white hover:underline"
                 >
-                  Interactive Tour
+                  Bubble Tour Guide
                 </button>
                 <span className="text-zinc-600">•</span>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("proofs")}
+                  onClick={() => setShowActivity(true)}
                   className="text-cyan-300 hover:underline"
                 >
-                  How Multi-Oracle &amp; pm-AMM Work →
+                  Riwayat &amp; Notifikasi ({accountActivity.items.length}) →
                 </button>
               </div>
             </div>
@@ -706,8 +895,13 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   nowSecs={nowSecs}
                   viewMode={viewMode}
                   onOpenModal={openTradeModal}
+                  onTradeRecorded={handleRecordTrade}
                   onSuccess={async () => {
-                    await Promise.all([refreshData(true), refreshBalances()]);
+                    await Promise.all([
+                      refreshData(true),
+                      refreshBalances(),
+                      refreshWalletHoldings(),
+                    ]);
                   }}
                   onNotify={notify}
                 />
@@ -715,7 +909,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             )}
           </section>
         ) : (
-          <section className="pp-spotlight mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:flex-row lg:items-center">
+          <section
+            data-tour="hot-round"
+            className="pp-spotlight mb-5 flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#111218]/90 p-5 shadow-2xl lg:flex-row lg:items-center"
+          >
             <div className="max-w-2xl">
               <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/25">
                 <Flame className="h-3.5 w-3.5" />
@@ -798,10 +995,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowGuide(true)}
+                onClick={() => setShowTour(true)}
                 className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 transition-transform hover:bg-emerald-500/20 active:scale-95"
               >
-                20s Interactive Tour →
+                Bubble Tour Guide →
               </button>
               <button
                 type="button"
@@ -872,7 +1069,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
         {/* Primary Navigation Tabs + Simple/Pro Toggle */}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5 rounded-xl bg-zinc-900/90 p-1 ring-1 ring-white/[0.08]">
+          <div
+            data-tour="nav-tabs"
+            className="flex flex-wrap gap-1.5 rounded-xl bg-zinc-900/90 p-1 ring-1 ring-white/[0.08]"
+          >
             {(
               [
                 { id: "markets", label: "Pulse Markets", icon: Activity },
@@ -1188,19 +1388,38 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             setModalInitialDirection(undefined);
             setModalInitialAmountStr(undefined);
           }}
+          onTradeRecorded={handleRecordTrade}
           onSuccess={async () => {
-            await Promise.all([refreshData(true), refreshBalances()]);
+            await Promise.all([
+              refreshData(true),
+              refreshBalances(),
+              refreshWalletHoldings(),
+            ]);
           }}
           onNotify={notify}
         />
       )}
 
-      {/* Interactive 3-Step Walkthrough & Network Guide Modal */}
-      <WelcomeGuideModal
-        open={showGuide}
-        clusterConfig={clusterConfig}
-        onClose={() => setShowGuide(false)}
-        onSelectModeAndGo={(tab) => setActiveTab(tab)}
+      {/* Real-Element Spotlight Coachmark Bubble Tour */}
+      <CoachmarkTour
+        open={showTour}
+        isMainnet={clusterConfig.isMainnet}
+        collateralSymbol={clusterConfig.collateralSymbol}
+        onClose={() => setShowTour(false)}
+      />
+
+      {/* Wallet Bet History & Win/Loss Notification Drawer */}
+      <ActivityDrawer
+        open={showActivity}
+        summary={accountActivity}
+        cluster={clusterConfig.cluster}
+        collateralSymbol={clusterConfig.collateralSymbol}
+        activePubkey={activePubkey}
+        claimingPda={claimingPda}
+        onClose={() => setShowActivity(false)}
+        onMarkAllRead={handleMarkAllNotifsRead}
+        onClaimWin={handleQuickClaimWin}
+        onOpenMarket={(mkt) => openTradeModal(mkt)}
       />
 
       {/* Toast Stack */}

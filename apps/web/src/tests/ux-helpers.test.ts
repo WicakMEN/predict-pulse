@@ -6,6 +6,7 @@ import type * as SharedMod from "@predict-pulse/shared";
 import type * as MarketClientMod from "../lib/market-client";
 import type * as UxMod from "../lib/ux-helpers";
 import type * as SparklineMod from "../lib/sparkline-math";
+import type * as WalletHistoryMod from "../lib/wallet-history";
 
 const req = createRequire(import.meta.url);
 const { BN } = req("@anchor-lang/core") as {
@@ -26,16 +27,25 @@ const {
   computeProtocolTractionSummary,
   estimateMarketBetPreview,
   formatHumanMarketQuestion,
+  getHasEnteredDashboard,
   getOutcomeDirectionLabels,
   getSavedCursorFx,
   getSavedUiMode,
   getSavedUiTheme,
   selectFeaturedMarket,
+  setHasEnteredDashboard,
   setSavedCursorFx,
   setSavedUiMode,
   setSavedUiTheme,
 } = req("../lib/ux-helpers.ts") as typeof UxMod;
 const { buildSparklineGeometry } = req("../lib/sparkline-math.ts") as typeof SparklineMod;
+const {
+  buildAccountActivitySummary,
+  getSeenNotificationIds,
+  loadWalletTrades,
+  markNotificationsSeen,
+  recordWalletTrade,
+} = req("../lib/wallet-history.ts") as typeof WalletHistoryMod;
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -250,13 +260,21 @@ test("buildSparklineGeometry produces finite SVG path bounds across flat and tre
   assert.ok(trending.lastY < trending.strikeY, "spot above strike should sit higher (smaller SVG y)");
 });
 
-test("UI theme and cursor FX storage helpers persist valid modes cleanly", () => {
+test("UI theme, onboarding gate, and cursor FX storage helpers persist valid modes cleanly", () => {
   const store = new MemoryStorage();
-  assert.equal(getSavedUiTheme(store), "aurora");
+  assert.equal(getSavedUiTheme(store), "dark");
   setSavedUiTheme("light", store);
   assert.equal(getSavedUiTheme(store), "light");
-  setSavedUiTheme("obsidian", store);
-  assert.equal(getSavedUiTheme(store), "obsidian");
+  setSavedUiTheme("dark", store);
+  assert.equal(getSavedUiTheme(store), "dark");
+
+  // Legacy values normalize cleanly to dark
+  store.setItem("predict_pulse_ui_theme", "aurora");
+  assert.equal(getSavedUiTheme(store), "dark");
+
+  assert.equal(getHasEnteredDashboard(store), false);
+  setHasEnteredDashboard(true, store);
+  assert.equal(getHasEnteredDashboard(store), true);
 
   assert.equal(getSavedCursorFx(store), true);
   setSavedCursorFx(false, store);
@@ -321,4 +339,66 @@ test("reconcileWalletHoldings identifies claimable winning escrow tokens and ign
   assert.equal(bundle.unclaimedWins[0].side, "yes");
   assert.equal(bundle.totalUnclaimedUsdc, 9.53);
   assert.equal(bundle.holdingsByMarket[liveMarket.marketPda].noBalance, 6.2);
+
+  // Wallet bet history + Win/Loss notification reconciliation
+  const pubkey = Keypair.generate().publicKey.toBase58();
+  const histStore = new MemoryStorage();
+  recordWalletTrade(
+    {
+      pubkey,
+      cluster: "devnet",
+      marketPda: wonMarket.marketPda,
+      question: "Will SOL finish above $70.00?",
+      action: "bet_yes",
+      stakeUsdc: 5,
+      estTokens: 9.53,
+      txSig: "sigWin1",
+    },
+    histStore,
+  );
+  recordWalletTrade(
+    {
+      pubkey,
+      cluster: "devnet",
+      marketPda: lostMarket.marketPda,
+      question: "Will ETH finish above $1,650.00?",
+      action: "bet_yes",
+      stakeUsdc: 4,
+      estTokens: 7.5,
+      txSig: "sigLose1",
+    },
+    histStore,
+  );
+
+  const loadedTrades = loadWalletTrades(pubkey, "devnet", histStore);
+  assert.equal(loadedTrades.length, 2);
+
+  const activity = buildAccountActivitySummary({
+    trades: loadedTrades,
+    holdings: bundle,
+    markets: [wonMarket, lostMarket, liveMarket],
+    seenIds: getSeenNotificationIds(pubkey, "devnet", histStore),
+    collateralSymbol: "mUSDC",
+  });
+
+  assert.equal(activity.winsCount, 1);
+  assert.equal(activity.lossesCount, 1);
+  assert.equal(activity.liveCount, 1);
+  assert.equal(activity.claimableCount, 1);
+  assert.equal(activity.unreadCount, 2);
+
+  markNotificationsSeen(
+    pubkey,
+    "devnet",
+    activity.notifications.map((n) => n.id),
+    histStore,
+  );
+  const afterSeen = buildAccountActivitySummary({
+    trades: loadedTrades,
+    holdings: bundle,
+    markets: [wonMarket, lostMarket, liveMarket],
+    seenIds: getSeenNotificationIds(pubkey, "devnet", histStore),
+    collateralSymbol: "mUSDC",
+  });
+  assert.equal(afterSeen.unreadCount, 0);
 });

@@ -41,7 +41,10 @@ export function OracleTickerStrip({
 
   return (
     <>
-      <div className="border-b border-white/[0.06] bg-[#090a0f]/85">
+      <div
+        data-tour="oracle-strip"
+        className="border-b border-white/[0.06] bg-[#090a0f]/85"
+      >
         <div className="mx-auto grid max-w-7xl grid-cols-2 gap-2 px-3 py-2.5 sm:px-4 lg:grid-cols-4">
           {ORACLE_ASSET_LIST.map((feed) => {
             const consensus = prices?.[feed.symbol];
