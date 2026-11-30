@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Flame,
+  KeyRound,
   Microscope,
   PlusCircle,
   RefreshCw,
@@ -42,6 +43,8 @@ import { WalletBar, type WalletMode } from "./components/WalletBar";
 import { useBurnerWallet } from "./hooks/useBurnerWallet";
 import { fundBurner, getBurnerBalances, type BurnerBalances } from "./lib/burner";
 import {
+  getSavedRpcOverride,
+  isValidHttpUrl,
   loadWebRuntimeConfig,
   setSavedClusterOverride,
   setSavedRpcOverride,
@@ -228,6 +231,8 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [mainnetRpcInput, setMainnetRpcInput] = useState(() => getSavedRpcOverride());
+  const [mainnetRpcError, setMainnetRpcError] = useState<string | null>(null);
   const [selectedMarketPda, setSelectedMarketPda] = useState<string | null>(null);
   const [selectedMarketFallback, setSelectedMarketFallback] = useState<PulseMarketView | null>(null);
   const [modalInitialDirection, setModalInitialDirection] = useState<SwapDirection | undefined>(undefined);
@@ -1230,19 +1235,26 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
           </div>
         </div>
 
-        {dataError && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
-            <span>
-              <strong>RPC / Data Sync Warning:</strong> {dataError}
-              {clusterConfig.isMainnet && /403|Forbidden|429|rate/i.test(dataError) && (
-                <span className="ml-1.5 text-amber-200">
-                  Mainnet public RPC rate-limited/403 — click the cluster badge in the top bar
-                  to paste your OrbitFlare or Helius RPC key.
-                </span>
-              )}
-            </span>
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              {clusterConfig.isMainnet && /403|Forbidden|429|rate/i.test(dataError) && (
+        {dataError &&
+          (clusterConfig.isMainnet && /403|Forbidden|429|rate|Access/i.test(dataError) ? (
+            <div className="pp-animate-panel mb-5 rounded-2xl border border-cyan-400/30 bg-[#111218]/95 p-5 shadow-xl">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="max-w-2xl">
+                  <div className="mb-1.5 inline-flex items-center gap-1.5 rounded-full bg-cyan-500/15 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300 ring-1 ring-cyan-400/30">
+                    <KeyRound className="h-3 w-3" /> MAINNET SETUP STEP • 2 QUICK STEPS
+                  </div>
+                  <h3 className="text-sm font-bold text-white sm:text-base">
+                    Connect a Private Mainnet RPC to Sync Live Markets &amp; Balances
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-300">
+                    Solana&apos;s public Mainnet endpoint restricts direct browser apps. Paste your
+                    own <strong className="text-white">Helius</strong> or{" "}
+                    <strong className="text-white">OrbitFlare</strong> RPC URL below to test
+                    Mainnet locally. When deploying for users, set{" "}
+                    <code className="text-cyan-300">VITE_RPC_URL</code> in your hosting env so
+                    every player connects seamlessly without pasting anything.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -1250,21 +1262,97 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                     setSavedRpcOverride("");
                     window.location.reload();
                   }}
-                  className="rounded-lg bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-500/30"
+                  className="shrink-0 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
                 >
-                  Switch to Devnet Demo
+                  Use Free Devnet Demo Instead
                 </button>
+              </div>
+
+              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                <a
+                  href="https://www.helius.dev/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-300 hover:bg-cyan-500/20"
+                >
+                  1. Get Free Helius Key <ExternalLink className="h-3 w-3" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMainnetRpcInput("https://mainnet.helius-rpc.com/?api-key=");
+                    setMainnetRpcError(null);
+                  }}
+                  className="rounded-lg border border-white/[0.1] bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:text-white"
+                >
+                  Use Helius Template
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMainnetRpcInput("https://rpc.orbitflare.com/?api-key=");
+                    setMainnetRpcError(null);
+                  }}
+                  className="rounded-lg border border-white/[0.1] bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 hover:text-white"
+                >
+                  Use OrbitFlare Template
+                </button>
+              </div>
+
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={mainnetRpcInput}
+                  onChange={(e) => {
+                    setMainnetRpcInput(e.target.value);
+                    setMainnetRpcError(null);
+                  }}
+                  placeholder="2. Paste RPC URL: https://mainnet.helius-rpc.com/?api-key=YOUR_KEY"
+                  className="flex-1 rounded-xl border border-zinc-700 bg-zinc-950/80 px-3 py-2 font-mono text-xs text-white focus:border-cyan-400 focus:outline-none"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const trimmed = mainnetRpcInput.trim();
+                      if (!trimmed || !isValidHttpUrl(trimmed)) {
+                        setMainnetRpcError("Enter a valid https:// Mainnet RPC URL with your key.");
+                        return;
+                      }
+                      setSavedRpcOverride(trimmed);
+                      window.location.reload();
+                    }}
+                    className="rounded-xl bg-cyan-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300"
+                  >
+                    Save &amp; Connect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void refreshData(true)}
+                    className="rounded-xl border border-white/[0.1] bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
+              {mainnetRpcError && (
+                <p className="mt-1.5 text-xs text-rose-400">{mainnetRpcError}</p>
               )}
+            </div>
+          ) : (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+              <span>
+                <strong>Sync Notice:</strong> {dataError}
+              </span>
               <button
                 type="button"
                 onClick={() => void refreshData(true)}
-                className="rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold hover:bg-rose-500/30"
+                className="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold hover:bg-rose-500/30"
               >
                 Retry
               </button>
             </div>
-          </div>
-        )}
+          ))}
 
         {/* MARKETS VIEW */}
         {activeTab === "markets" && (
@@ -1317,6 +1405,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 ))}
               </div>
             ) : filteredMarkets.length === 0 ? (
+              clusterConfig.isMainnet &&
+              dataError &&
+              /403|Forbidden|429|rate|Access/i.test(dataError) ? null : (
               <div className="rounded-2xl border border-white/[0.08] bg-[#111218] p-10 text-center">
                 <Activity className="mx-auto mb-3 h-8 w-8 text-emerald-400/70" />
                 <h3 className="text-base font-semibold text-white">
@@ -1346,6 +1437,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   )}
                 </div>
               </div>
+              )
             ) : (
               <>
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">

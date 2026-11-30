@@ -499,10 +499,10 @@ export function WalletBar(props: WalletBarProps) {
                       type="button"
                       onClick={() => setShowRpcModal(true)}
                       className="font-semibold hover:underline"
-                      title="Browser RPC blocked (403) — click to paste your Helius/OrbitFlare RPC key or switch to Devnet Demo"
+                      title="Mainnet requires a private RPC URL — click to paste Helius/OrbitFlare RPC or switch to Devnet Demo"
                     >
                       {clusterConfig.isMainnet
-                        ? "Balance RPC 403 • Set RPC"
+                        ? "Setup Mainnet RPC"
                         : "Syncing Balance • Check RPC"}
                     </button>
                     <button
