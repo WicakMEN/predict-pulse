@@ -53,6 +53,8 @@ import {
 import { ConfettiBurst } from "./ConfettiBurst";
 import { LivePriceSparkline } from "./LivePriceSparkline";
 import { formatUsd } from "./OracleTickerStrip";
+import { getAssetLiveSnapshot } from "../lib/live-price-feed";
+import type { AccountActivityItem, WalletTradeRecord } from "../lib/wallet-history";
 
 interface TradeModalProps {
   market: PulseMarketView;
@@ -68,6 +70,9 @@ interface TradeModalProps {
   viewMode?: UiViewMode;
   initialDirection?: SwapDirection;
   initialAmountStr?: string;
+  userTrades?: WalletTradeRecord[];
+  activePositions?: AccountActivityItem[];
+  onSelectMarketPda?: (marketPda: string) => void;
   onClose: () => void;
   onTradeRecorded?: (rec: {
     marketPda: string;
@@ -75,6 +80,7 @@ interface TradeModalProps {
     action: "bet_yes" | "bet_no" | "claim";
     stakeUsdc: number;
     estTokens: number;
+    entryPriceUsd?: number;
     txSig: string;
   }) => void;
   onSuccess: () => Promise<void>;
@@ -107,6 +113,9 @@ export function TradeModal(props: TradeModalProps) {
     viewMode = "simple",
     initialDirection,
     initialAmountStr,
+    userTrades = [],
+    activePositions = [],
+    onSelectMarketPda,
     onClose,
     onTradeRecorded,
     onSuccess,
@@ -357,12 +366,16 @@ export function TradeModal(props: TradeModalProps) {
         multiplier: stakeNum > 0 ? `${(outNum / stakeNum).toFixed(2)}x` : undefined,
         txSig: sig,
       });
+      const liveEntryPrice = market.oracleSpec
+        ? getAssetLiveSnapshot(market.oracleSpec.asset, market.spotPrice).latestPrice ?? undefined
+        : market.spotPrice ?? undefined;
       onTradeRecorded?.({
         marketPda: market.marketPda,
         question: humanQuestion,
         action: direction === "usdcToYes" ? "bet_yes" : "bet_no",
         stakeUsdc: stakeNum,
         estTokens: outNum,
+        entryPriceUsd: liveEntryPrice,
         txSig: sig,
       });
       setConfettiKey((k) => k + 1);
@@ -528,9 +541,20 @@ export function TradeModal(props: TradeModalProps) {
             <LivePriceSparkline
               asset={market.oracleSpec.asset}
               strike={market.oracleSpec.strike}
+              operator={market.oracleSpec.operator}
               spotPrice={market.spotPrice}
               winningSideNow={market.impliedWinnerNow}
-              height={80}
+              marketPda={market.marketPda}
+              collateralSymbol={clusterConfig.collateralSymbol}
+              userHolding={
+                position
+                  ? { yesBalance: position.yesBalance, noBalance: position.noBalance }
+                  : null
+              }
+              userTrades={userTrades}
+              activePositions={activePositions}
+              onSelectMarketPda={onSelectMarketPda}
+              height={148}
             />
             {market.spotPrice !== null && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2 text-xs">

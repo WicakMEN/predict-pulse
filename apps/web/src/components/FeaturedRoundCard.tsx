@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { solscanTxUrl, type PmAmmClient, type SwapDirection } from "@pm-amm/sdk";
 import { PublicKey } from "@solana/web3.js";
 import { ArrowDownRight, ArrowUpRight, Flame, Share2, SlidersHorizontal, Zap } from "lucide-react";
-import { ORACLE_FEEDS, formatCountdown, marketState, minOutput, parseMicroUnits, quoteSwapFromState, type ClusterConfig } from "@predict-pulse/shared";
+import { ORACLE_FEEDS, evaluateOracleOutcome, formatCountdown, marketState, minOutput, parseMicroUnits, quoteSwapFromState, type ClusterConfig } from "@predict-pulse/shared";
 import {
   fetchSingleMarketAccount,
   formatOnChainError,
@@ -19,6 +19,8 @@ import {
 import { ConfettiBurst } from "./ConfettiBurst";
 import { LivePriceSparkline } from "./LivePriceSparkline";
 import { formatUsd } from "./OracleTickerStrip";
+import { getAssetLiveSnapshot, useAssetLiveFeed } from "../lib/live-price-feed";
+import type { AccountActivityItem, WalletTradeRecord } from "../lib/wallet-history";
 
 interface FeaturedRoundCardProps {
   market: PulseMarketView;
@@ -29,6 +31,13 @@ interface FeaturedRoundCardProps {
   clusterConfig: ClusterConfig;
   nowSecs: number;
   viewMode: UiViewMode;
+  userHolding?: { yesBalance: number; noBalance: number } | null;
+  userTrades?: WalletTradeRecord[];
+  activePositions?: AccountActivityItem[];
+  isPinnedFeatured?: boolean;
+  onResetPinnedFeatured?: () => void;
+  onSelectMarketPda?: (marketPda: string) => void;
+  onClaimMarketPda?: (marketPda: string) => void;
   onOpenModal: (
     market: PulseMarketView,
     direction: SwapDirection,
@@ -40,6 +49,7 @@ interface FeaturedRoundCardProps {
     action: "bet_yes" | "bet_no";
     stakeUsdc: number;
     estTokens: number;
+    entryPriceUsd?: number;
     txSig: string;
   }) => void;
   onSuccess: () => Promise<void>;
@@ -58,6 +68,13 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
     clusterConfig,
     nowSecs,
     viewMode,
+    userHolding = null,
+    userTrades = [],
+    activePositions = [],
+    isPinnedFeatured = false,
+    onResetPinnedFeatured,
+    onSelectMarketPda,
+    onClaimMarketPda,
     onOpenModal,
     onTradeRecorded,
     onSuccess,
@@ -78,6 +95,12 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
   } | null>(null);
 
   const spec = market.oracleSpec;
+  const liveFeed = useAssetLiveFeed(spec?.asset ?? "SOL", market.spotPrice);
+  const liveSpotPrice = spec ? liveFeed.latestPrice ?? market.spotPrice : market.spotPrice;
+  const liveWinnerNow =
+    spec && liveSpotPrice !== null && liveSpotPrice > 0
+      ? evaluateOracleOutcome(spec, liveSpotPrice)
+      : market.impliedWinnerNow;
   const secondsLeft = Math.max(0, market.endTs - nowSecs);
   const question = formatHumanMarketQuestion(spec, market.name);
   const labels = getOutcomeDirectionLabels(spec);
@@ -145,12 +168,16 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
         multiplier: `${(quote.out / 1_000_000 / betNum).toFixed(2)}x`,
         txSig: sig,
       });
+      const liveEntryPrice = spec
+        ? getAssetLiveSnapshot(spec.asset, market.spotPrice).latestPrice ?? undefined
+        : market.spotPrice ?? undefined;
       onTradeRecorded?.({
         marketPda: market.marketPda,
         question,
         action: dir === "usdcToYes" ? "bet_yes" : "bet_no",
         stakeUsdc: betNum,
         estTokens: quote.out / 1_000_000,
+        entryPriceUsd: liveEntryPrice,
         txSig: sig,
       });
       setConfettiKey((k) => k + 1);
@@ -187,8 +214,18 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/30">
-            <Flame className="h-3 w-3" /> Hot Round
+            <Flame className="h-3 w-3" /> {isPinnedFeatured ? "Pinned Bet" : "Hot Round"}
           </span>
+          {isPinnedFeatured && onResetPinnedFeatured && (
+            <button
+              type="button"
+              onClick={onResetPinnedFeatured}
+              className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] text-cyan-300 ring-1 ring-white/[0.1] hover:bg-zinc-800"
+              title="Kembali ke Hot Round otomatis"
+            >
+              ↺ Auto Hot
+            </button>
+          )}
           {spec && (
             <span
               className="rounded-md px-2 py-0.5 text-[11px] font-bold text-slate-950"
@@ -219,18 +256,18 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
         {question}
       </h2>
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-        {spec && market.spotPrice !== null && (
+        {spec && liveSpotPrice !== null && (
           <span>
             Live {spec.asset}:{" "}
             <strong className="font-mono text-white">
-              {formatUsd(spec.asset, market.spotPrice)}
+              {formatUsd(spec.asset, liveSpotPrice)}
             </strong>{" "}
             <span
               className={
-                market.impliedWinnerNow === "yes" ? "text-emerald-400" : "text-rose-400"
+                liveWinnerNow === "yes" ? "text-emerald-400" : "text-rose-400"
               }
             >
-              ({market.impliedWinnerNow === "yes" ? "Winning YES" : "Winning NO"})
+              ({liveWinnerNow === "yes" ? "Winning YES" : "Winning NO"})
             </span>
           </span>
         )}
@@ -251,9 +288,17 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
           <LivePriceSparkline
             asset={spec.asset}
             strike={spec.strike}
-            spotPrice={market.spotPrice}
-            winningSideNow={market.impliedWinnerNow}
-            height={70}
+            operator={spec.operator}
+            spotPrice={liveSpotPrice}
+            winningSideNow={liveWinnerNow}
+            marketPda={market.marketPda}
+            collateralSymbol={clusterConfig.collateralSymbol}
+            userHolding={userHolding}
+            userTrades={userTrades}
+            activePositions={activePositions}
+            onSelectMarketPda={onSelectMarketPda}
+            onClaimMarketPda={onClaimMarketPda}
+            height={148}
           />
         </div>
       )}

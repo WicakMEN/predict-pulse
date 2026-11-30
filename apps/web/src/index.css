@@ -307,6 +307,42 @@
   animation: ppPulseRing 1.8s ease-in-out infinite;
 }
 
+@keyframes ppSonarPing {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+@keyframes ppTickPop {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.pp-sonar-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ppSonarPing 1.7s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.pp-tick-pop {
+  animation: ppTickPop 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 /* Custom slim scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
@@ -362,7 +398,9 @@
   .pp-animate-panel,
   .pp-animate-backdrop,
   .pp-confetti-dot,
-  .pp-tour-ring {
+  .pp-tour-ring,
+  .pp-sonar-dot,
+  .pp-tick-pop {
     animation: none !important;
   }
 }

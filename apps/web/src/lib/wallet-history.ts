@@ -13,6 +13,7 @@ export interface WalletTradeRecord {
   action: TradeActionKind;
   stakeUsdc: number;
   estTokens: number;
+  entryPriceUsd?: number;
   txSig: string;
   timestampMs: number;
 }

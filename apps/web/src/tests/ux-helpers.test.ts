@@ -6,6 +6,7 @@ import type * as SharedMod from "@predict-pulse/shared";
 import type * as MarketClientMod from "../lib/market-client";
 import type * as UxMod from "../lib/ux-helpers";
 import type * as SparklineMod from "../lib/sparkline-math";
+import type * as LiveFeedMod from "../lib/live-price-feed";
 import type * as WalletHistoryMod from "../lib/wallet-history";
 
 const req = createRequire(import.meta.url);
@@ -38,7 +39,12 @@ const {
   setSavedUiMode,
   setSavedUiTheme,
 } = req("../lib/ux-helpers.ts") as typeof UxMod;
-const { buildSparklineGeometry } = req("../lib/sparkline-math.ts") as typeof SparklineMod;
+const { buildInteractiveChartGeometry, buildSparklineGeometry } = req(
+  "../lib/sparkline-math.ts",
+) as typeof SparklineMod;
+const { getAssetLiveSnapshot, ingestLiveAssetPrices } = req(
+  "../lib/live-price-feed.ts",
+) as typeof LiveFeedMod;
 const {
   buildAccountActivitySummary,
   getSeenNotificationIds,
@@ -401,4 +407,57 @@ test("reconcileWalletHoldings identifies claimable winning escrow tokens and ign
     collateralSymbol: "mUSDC",
   });
   assert.equal(afterSeen.unreadCount, 0);
+});
+
+test("buildInteractiveChartGeometry supports zoom, pan, timeframe filtering, and entry markers", () => {
+  const baseMs = 1_796_000_000_000;
+  const pts = Array.from({ length: 30 }, (_, idx) => ({
+    timeMs: baseMs + idx * 60_000,
+    price: 70 + idx * 0.1,
+  }));
+
+  const fullView = buildInteractiveChartGeometry({
+    rawPoints: pts,
+    strike: 71.5,
+    timeframe: "1h",
+    zoomScale: 1,
+    markers: [
+      { id: "early", timeMs: baseMs + 60_000, price: 70.1, side: "yes", stakeUsdc: 5 },
+      { id: "recent", timeMs: baseMs + 28 * 60_000, price: 72.8, side: "no", stakeUsdc: 10 },
+    ],
+  });
+  assert.ok(fullView.coords.length >= 25);
+  assert.equal(fullView.markers[0].pinnedToLeftEdge, false);
+  assert.equal(fullView.markers[1].pinnedToLeftEdge, false);
+
+  const zoomed = buildInteractiveChartGeometry({
+    rawPoints: pts,
+    strike: 71.5,
+    timeframe: "5m",
+    zoomScale: 2,
+    panPct: 0,
+    markers: [
+      { id: "early", timeMs: baseMs + 60_000, price: 70.1, side: "yes", stakeUsdc: 5 },
+      { id: "recent", timeMs: baseMs + 28 * 60_000, price: 72.8, side: "no", stakeUsdc: 10 },
+    ],
+  });
+  assert.ok(zoomed.startTimeMs > fullView.startTimeMs, "zoomed window starts later");
+  assert.equal(zoomed.markers[0].pinnedToLeftEdge, true, "early trade pins cleanly on left when zoomed in");
+  assert.equal(zoomed.markers[1].pinnedToLeftEdge, false, "recent trade stays plotted inside zoomed canvas");
+});
+
+test("ingestLiveAssetPrices tracks directional tick deltas for up and down movements", () => {
+  const t0 = 1_796_100_000_000;
+  ingestLiveAssetPrices({ SOL: 71.0 }, t0);
+  ingestLiveAssetPrices({ SOL: 71.45 }, t0 + 2_500);
+  const upSnap = getAssetLiveSnapshot("SOL", null);
+  assert.equal(upSnap.latestPrice, 71.45);
+  assert.equal(upSnap.direction, "up");
+  assert.ok(upSnap.delta > 0.4);
+
+  ingestLiveAssetPrices({ SOL: 70.95 }, t0 + 5_000);
+  const downSnap = getAssetLiveSnapshot("SOL", null);
+  assert.equal(downSnap.latestPrice, 70.95);
+  assert.equal(downSnap.direction, "down");
+  assert.ok(downSnap.delta < -0.4);
 });

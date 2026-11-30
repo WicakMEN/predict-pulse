@@ -9,6 +9,7 @@ import {
 
 interface OracleTickerStripProps {
   prices: Record<PulseAssetSymbol, OracleConsensusResult> | null;
+  fastPrices?: Partial<Record<PulseAssetSymbol, number>>;
   selectedAsset: PulseAssetSymbol | "ALL";
   onSelectAsset: (asset: PulseAssetSymbol | "ALL") => void;
 }
@@ -24,6 +25,7 @@ export function formatUsd(sym: PulseAssetSymbol, price: number): string {
 
 export function OracleTickerStrip({
   prices,
+  fastPrices,
   selectedAsset,
   onSelectAsset,
 }: OracleTickerStripProps) {
@@ -89,7 +91,11 @@ export function OracleTickerStrip({
                       )}
                     </div>
                     <div className="truncate font-mono text-xs font-semibold text-zinc-100 tabular-nums sm:text-sm">
-                      {consensus ? formatUsd(feed.symbol, consensus.consensusPrice) : "—"}
+                      {fastPrices?.[feed.symbol]
+                        ? formatUsd(feed.symbol, fastPrices[feed.symbol]!)
+                        : consensus
+                          ? formatUsd(feed.symbol, consensus.consensusPrice)
+                          : "—"}
                     </div>
                   </div>
                 </button>

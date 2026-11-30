@@ -24,7 +24,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import type { OracleConsensusResult, PulseAssetSymbol } from "@predict-pulse/shared";
+import { evaluateOracleOutcome, type OracleConsensusResult, type PulseAssetSymbol } from "@predict-pulse/shared";
 import { ActivityDrawer } from "./components/ActivityDrawer";
 import { CoachmarkTour } from "./components/CoachmarkTour";
 import { ConfettiBurst } from "./components/ConfettiBurst";
@@ -87,8 +87,10 @@ import {
   loadWalletTrades,
   markNotificationsSeen,
   recordWalletTrade,
+  type AccountActivityItem,
   type WalletTradeRecord,
 } from "./lib/wallet-history";
+import { ingestOracleConsensusMap, useLatestFastPrices } from "./lib/live-price-feed";
 
 type MainTab = "markets" | "vaults" | "launch" | "traction" | "proofs";
 type StatusFilter = "live" | "pending" | "resolved" | "all";
@@ -192,6 +194,8 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("live");
   const [includeAllDevnet, setIncludeAllDevnet] = useState(false);
   const [visibleMarketCount, setVisibleMarketCount] = useState(MARKET_PAGE_SIZE);
+  const [pinnedFeaturedPda, setPinnedFeaturedPda] = useState<string | null>(null);
+  const fastPrices = useLatestFastPrices();
   const announcedResolvedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -354,6 +358,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       if (seq !== fetchSeqRef.current) return;
 
       setPrices(priceOut.prices);
+      ingestOracleConsensusMap(priceOut.prices);
 
       void fetchProgramActivityStats(connection, clusterConfig, forceRefresh).then(
         (progStats) => {
@@ -459,6 +464,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       action: "bet_yes" | "bet_no" | "claim";
       stakeUsdc: number;
       estTokens: number;
+      entryPriceUsd?: number;
       txSig: string;
     }) => {
       if (!activePubkey) return;
@@ -628,7 +634,29 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     };
   }, [markets, vaults, resolutions, nowSecs]);
 
-  const featuredMarket = useMemo(
+  const activePositionsForChart = useMemo(() => {
+    const rank: Record<AccountActivityItem["status"], number> = {
+      WON_UNCLAIMED: 0,
+      LIVE: 1,
+      AWAITING_AUTHORITY: 2,
+      WON_CLAIMED: 3,
+      LOST: 4,
+    };
+    return accountActivity.items
+      .map((item) => {
+        const mkt = item.market;
+        const spec = mkt?.oracleSpec;
+        const liveSpot = spec ? fastPrices[spec.asset] ?? mkt?.spotPrice ?? null : null;
+        if (mkt && !mkt.state.resolved && spec && liveSpot !== null && liveSpot > 0) {
+          const implied = evaluateOracleOutcome(spec, liveSpot);
+          return { ...item, leadingNow: implied === item.side };
+        }
+        return item;
+      })
+      .sort((a, b) => rank[a.status] - rank[b.status] || b.timestampMs - a.timestampMs);
+  }, [accountActivity.items, fastPrices]);
+
+  const autoFeaturedMarket = useMemo(
     () =>
       selectFeaturedMarket(
         markets,
@@ -636,6 +664,24 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         clusterConfig.collateralMint.toBase58(),
       ),
     [markets, nowSecs, clusterConfig.collateralMint],
+  );
+
+  const pinnedMarket = useMemo(
+    () =>
+      pinnedFeaturedPda
+        ? markets.find(
+            (m) =>
+              m.marketPda === pinnedFeaturedPda &&
+              !m.state.resolved &&
+              m.oracleSpec !== null,
+          ) ?? null
+        : null,
+    [markets, pinnedFeaturedPda],
+  );
+
+  const featuredMarket = pinnedMarket ?? autoFeaturedMarket;
+  const isPinnedFeatured = Boolean(
+    pinnedMarket && autoFeaturedMarket && pinnedMarket.marketPda !== autoFeaturedMarket.marketPda,
   );
 
   const openTradeModal = useCallback(
@@ -762,6 +808,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
       <OracleTickerStrip
         prices={prices}
+        fastPrices={fastPrices}
         selectedAsset={selectedAsset}
         onSelectAsset={setSelectedAsset}
       />
@@ -900,6 +947,29 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   clusterConfig={clusterConfig}
                   nowSecs={nowSecs}
                   viewMode={viewMode}
+                  userHolding={walletHoldings.holdingsByMarket[featuredMarket.marketPda] ?? null}
+                  userTrades={walletTrades}
+                  activePositions={activePositionsForChart}
+                  isPinnedFeatured={isPinnedFeatured}
+                  onResetPinnedFeatured={() => setPinnedFeaturedPda(null)}
+                  onSelectMarketPda={(pda) => {
+                    const target = markets.find((m) => m.marketPda === pda);
+                    if (target && !target.state.resolved && target.oracleSpec && nowSecs < target.endTs) {
+                      setPinnedFeaturedPda(pda);
+                    } else {
+                      void handleOpenMarketByPda(pda);
+                    }
+                  }}
+                  onClaimMarketPda={(pda) => {
+                    const win = walletHoldings.unclaimedWins.find(
+                      (w) => w.market.marketPda === pda,
+                    );
+                    if (win) {
+                      void handleQuickClaimWin(win);
+                    } else {
+                      void handleOpenMarketByPda(pda);
+                    }
+                  }}
                   onOpenModal={openTradeModal}
                   onTradeRecorded={handleRecordTrade}
                   onSuccess={async () => {
@@ -1403,6 +1473,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
           viewMode={viewMode}
           initialDirection={modalInitialDirection}
           initialAmountStr={modalInitialAmountStr}
+          userTrades={walletTrades}
+          activePositions={activePositionsForChart}
+          onSelectMarketPda={(pda) => void handleOpenMarketByPda(pda)}
           onClose={() => {
             setSelectedMarketPda(null);
             setSelectedMarketFallback(null);
