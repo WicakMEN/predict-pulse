@@ -89,6 +89,13 @@ export function ActivityDrawer({
             KALAH {item.stakeUsdc > 0 ? `(-${item.stakeUsdc.toFixed(2)} ${collateralSymbol})` : ""}
           </span>
         );
+      case "AWAITING_AUTHORITY":
+        return (
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+            <Clock className="h-3 w-3" />
+            EXPIRED • TUNGGU RESOLVE
+          </span>
+        );
       case "LIVE":
         return (
           <span

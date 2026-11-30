@@ -745,7 +745,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         cursorFxEnabled={cursorFxEnabled}
         onToggleCursorFx={handleToggleCursorFx}
         unreadNotifsCount={accountActivity.unreadCount}
-        onOpenActivity={() => setShowActivity(true)}
+        onOpenActivity={() => {
+          setShowActivity(true);
+          handleMarkAllNotifsRead();
+        }}
         onReplayIntro={() => setHasEntered(false)}
         onRefreshBalances={refreshBalances}
         onRefillBurner={burner.refill}
@@ -875,7 +878,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 <span className="text-zinc-600">•</span>
                 <button
                   type="button"
-                  onClick={() => setShowActivity(true)}
+                  onClick={() => {
+                    setShowActivity(true);
+                    handleMarkAllNotifsRead();
+                  }}
                   className="text-cyan-300 hover:underline"
                 >
                   Riwayat &amp; Notifikasi ({accountActivity.items.length}) →

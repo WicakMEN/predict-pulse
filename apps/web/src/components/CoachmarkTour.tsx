@@ -39,41 +39,41 @@ export function CoachmarkTour({
         badge: "Point 1 / 5 • Jaringan & Wallet",
         title: isMainnet ? "Wallet Mainnet & Real USDC" : "Demo mUSDC & Switch Mainnet",
         description: isMainnet
-          ? "Klik badge MAINNET untuk atur RPC OrbitFlare/Helius atau kembali ke Devnet Demo. Saldo USDC & SOL walletmu tampil realtime di kanan."
-          : "Kamu lagi di Devnet (1,000 mUSDC gratis di 1-Tap Burner). Kapanpun mau main uang asli, klik badge DEVNET di sini untuk pindah ke Mainnet + connect Phantom.",
-        bullet: "Tip: Pakai 1-Tap Burner buat tes bet cepat tanpa biaya gas dari wallet utama.",
+          ? "Klik badge MAINNET untuk atur RPC atau kembali ke Devnet Demo."
+          : "Kamu di Devnet (1,000 mUSDC gratis). Klik badge DEVNET kapanpun untuk pindah Mainnet.",
+        bullet: "Mode Demo tidak butuh modal; Real USDC wajib connect Phantom/Solflare.",
       },
       {
         target: "theme-activity",
         badge: "Point 2 / 5 • Notifikasi, History & Tema",
-        title: "Cek Menang/Kalah, Riwayat & Tema Terang/Gelap",
+        title: "Cek Menang/Kalah, Riwayat & Tema",
         description:
-          "Tombol lonceng (🔔) menampilkan notifikasi menang/kalah, tombol Claim Escrow, & histori lengkap akunmu. Di sebelahnya ada saklar 1-klik Light/Dark mode.",
-        bullet: "Kemenangan tidak hilang: setelah round selesai, klaim USDC balik ke wallet lewat Lonceng 🔔 atau banner Claim.",
+          "Tombol History (🔔) berisi notifikasi menang/kalah, tombol Claim Escrow, & histori taruhanmu. Sebelahnya tombol Dark/Light.",
+        bullet: "Klik History otomatis menghapus badge merah notifikasi.",
       },
       {
         target: "oracle-strip",
-        badge: "Point 3 / 5 • Live Multi-Oracle Strip",
-        title: "Harga Acuan 4-Sumber Real-Time",
+        badge: "Point 3 / 5 • Live Multi-Oracle",
+        title: "Harga Gabungan 4 Oracle",
         description:
-          "Setiap harga berasal dari median Pyth, Jupiter v3, DeFiLlama, dan CoinGecko. Klik kartu koin buat filter market, atau ikon mata (👁️) untuk audit deviasi feed.",
-        bullet: "Menjaga hasil settlement adil dan anti-manipulasi satu exchange.",
+          "Harga berasal dari median Pyth, Jupiter, DeFiLlama, & CoinGecko. Klik kartu koin untuk filter atau ikon mata untuk audit.",
+        bullet: "Melindungi settlement dari manipulasi satu sumber harga.",
       },
       {
         target: "hot-round",
-        badge: "Point 4 / 5 • Quick-Bet & Sparkline",
-        title: "Grafik Harga 1 Jam vs Garis Target",
+        badge: "Point 4 / 5 • Quick-Bet & Grafik",
+        title: "Grafik 1 Jam vs Garis Target",
         description:
-          "Garis putus-putus kuning adalah harga Target Strike. Pilih nominal ($1/$5/$10/$25), lalu klik YES (Above) atau NO (Below) langsung 1 tap!",
-        bullet: "Setiap token pemenang bernilai tepat 1.00 " + collateralSymbol + " saat round selesai.",
+          "Garis kuning putus-putus adalah target strike. Pilih nominal lalu tap YES (Above) atau NO (Below) langsung 1 klik!",
+        bullet: `Token pemenang bernilai 1.00 ${collateralSymbol} saat selesai.`,
       },
       {
         target: "nav-tabs",
-        badge: "Point 5 / 5 • Navigasi Terminal",
-        title: "Markets, Crowd Vaults, Launch Studio & Bukti",
+        badge: "Point 5 / 5 • Menu Fitur Utama",
+        title: "Markets, Vaults, Launch Studio & Proofs",
         description:
-          "Mau patungan modal LP bareng user lain? Buka Commitment Vaults. Mau bikin market sendiri? Pakai Launch Studio. Cek keaslian on-chain? Klik Oracle Proofs & Math.",
-        bullet: "Sekarang kamu siap main! Klik Selesai untuk mulai memprediksi.",
+          "Patungan LP di Commitment Vaults, buat market sendiri di Launch Studio, atau cek bukti konsensus di Oracle Proofs.",
+        bullet: "Siap bermain — klik Selesai untuk mencoba langsung!",
       },
     ],
     [isMainnet, collateralSymbol],
@@ -136,8 +136,7 @@ export function CoachmarkTour({
   const vw = typeof window !== "undefined" ? window.innerWidth : 1200;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
 
-  // Compute safe clamped bubble position relative to spotlight target
-  const bubbleW = Math.min(370, vw - 24);
+  const bubbleW = Math.min(340, vw - 24);
   let bubbleLeft = (vw - bubbleW) / 2;
   let bubbleTop = vh * 0.3;
   let arrowSide: "top" | "bottom" = "top";
@@ -147,51 +146,51 @@ export function CoachmarkTour({
     bubbleLeft = Math.max(12, Math.min(vw - bubbleW - 12, targetCenter - bubbleW / 2));
 
     const spaceBelow = vh - (targetRect.top + targetRect.height);
-    if (spaceBelow >= 230 || targetRect.top < 210) {
-      bubbleTop = Math.min(vh - 235, targetRect.top + targetRect.height + 14);
+    if (spaceBelow >= 215 || targetRect.top < 200) {
+      bubbleTop = Math.min(vh - 215, targetRect.top + targetRect.height + 14);
       arrowSide = "top";
     } else {
-      bubbleTop = Math.max(14, targetRect.top - 224);
+      bubbleTop = Math.max(14, targetRect.top - 208);
       arrowSide = "bottom";
     }
   }
 
   return (
     <div className="fixed inset-0 z-50">
-      {/* Clickable dimmer backdrop */}
-      <div
-        onClick={onClose}
-        className="pp-animate-backdrop fixed inset-0 bg-black/65 backdrop-blur-[1.5px]"
-      />
+      {/* Transparent click-away overlay (NO blur inside highlighted cutout!) */}
+      <div onClick={onClose} className="fixed inset-0 z-40 bg-transparent" />
 
-      {/* Glowing Spotlight Cutout Box around target element */}
-      {targetRect && (
+      {/* True Cutout Spotlight: boxShadow dims ONLY outside area, keeping target razor sharp */}
+      {targetRect ? (
         <div
           aria-hidden="true"
-          className="pp-tour-ring pointer-events-none fixed z-50 rounded-xl border-2 border-emerald-400 transition-all duration-300"
+          className="pointer-events-none fixed z-50 rounded-xl border-2 border-emerald-400 transition-all duration-300"
           style={{
-            top: Math.max(4, targetRect.top - 5),
-            left: Math.max(4, targetRect.left - 5),
-            width: Math.min(vw - 8, targetRect.width + 10),
-            height: targetRect.height + 10,
+            top: Math.max(4, targetRect.top - 4),
+            left: Math.max(4, targetRect.left - 4),
+            width: Math.min(vw - 8, targetRect.width + 8),
+            height: targetRect.height + 8,
+            boxShadow:
+              "0 0 0 9999px rgba(4, 7, 15, 0.72), 0 0 22px rgba(52, 211, 153, 0.38)",
           }}
         />
+      ) : (
+        <div className="pointer-events-none fixed inset-0 z-40 bg-black/70" />
       )}
 
-      {/* Pointing Bubble Tooltip */}
+      {/* Compact Pointing Bubble Tooltip */}
       <div
-        className="pp-animate-modal fixed z-[60] rounded-2xl border border-emerald-400/40 bg-[#111218] p-4 shadow-2xl transition-all duration-200"
+        className="pp-animate-modal fixed z-[60] rounded-2xl border border-emerald-400/45 bg-[#111218] p-4 shadow-2xl transition-all duration-200"
         style={{
           width: bubbleW,
           left: bubbleLeft,
           top: bubbleTop,
         }}
       >
-        {/* Pointer triangle indicator */}
         {targetRect && (
           <div
             aria-hidden="true"
-            className={`absolute h-3 w-3 rotate-45 border-emerald-400/40 bg-[#111218] ${
+            className={`absolute h-3 w-3 rotate-45 border-emerald-400/45 bg-[#111218] ${
               arrowSide === "top"
                 ? "-top-1.5 border-l border-t"
                 : "-bottom-1.5 border-b border-r"
@@ -208,8 +207,8 @@ export function CoachmarkTour({
           />
         )}
 
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-400/30">
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-400/30">
             <Compass className="h-3 w-3" />
             {step.badge}
           </span>

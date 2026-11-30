@@ -17,7 +17,12 @@ export interface WalletTradeRecord {
   timestampMs: number;
 }
 
-export type BetOutcomeStatus = "LIVE" | "WON_UNCLAIMED" | "WON_CLAIMED" | "LOST";
+export type BetOutcomeStatus =
+  | "LIVE"
+  | "AWAITING_AUTHORITY"
+  | "WON_UNCLAIMED"
+  | "WON_CLAIMED"
+  | "LOST";
 
 export interface AccountActivityItem {
   id: string;
@@ -323,19 +328,41 @@ export function buildAccountActivitySummary(params: {
         });
       }
     } else {
-      liveCount++;
+      const expired = mkt ? Math.floor(Date.now() / 1000) >= mkt.endTs : false;
       leadingNow = mkt?.impliedWinnerNow ? mkt.impliedWinnerNow === entry.side : null;
-      if (mkt && currentSideBal >= 0.001) {
-        notifications.push({
-          id: `live:${entry.marketPda}:${entry.side}`,
-          kind: "live",
-          marketPda: entry.marketPda,
-          title: `Active Position (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`,
-          body: `"${question}" — ${leadingNow === true ? "currently winning ✅" : leadingNow === false ? "trailing live spot" : "awaiting oracle"}`,
-          timestampMs: entry.timestampMs,
-          market: mkt,
-          actionableClaim: false,
-        });
+      if (expired && mkt) {
+        status = "AWAITING_AUTHORITY";
+        liveCount++;
+        if (currentSideBal >= 0.001) {
+          notifications.push({
+            id: `awaiting:${entry.marketPda}:${entry.side}`,
+            kind: "live",
+            marketPda: entry.marketPda,
+            title: mkt.isResolverAuthority
+              ? `Menunggu Oracle Auto-Resolve (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`
+              : `Market Eksternal Expired (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`,
+            body: mkt.isResolverAuthority
+              ? `"${question}" sudah berakhir dan menunggu siklus keeper PredictPulse.`
+              : `"${question}" dibuat oleh authority eksternal (bukan keeper PredictPulse), jadi menunggu resolve pembuatnya.`,
+            timestampMs: mkt.endTs * 1000,
+            market: mkt,
+            actionableClaim: false,
+          });
+        }
+      } else {
+        liveCount++;
+        if (mkt && currentSideBal >= 0.001) {
+          notifications.push({
+            id: `live:${entry.marketPda}:${entry.side}`,
+            kind: "live",
+            marketPda: entry.marketPda,
+            title: `Active Position (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`,
+            body: `"${question}" — ${leadingNow === true ? "currently winning ✅" : leadingNow === false ? "trailing live spot" : "awaiting oracle"}`,
+            timestampMs: entry.timestampMs,
+            market: mkt,
+            actionableClaim: false,
+          });
+        }
       }
     }
 

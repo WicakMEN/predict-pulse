@@ -210,17 +210,22 @@ export function selectFeaturedMarket(
       m.collateralMint === expectedCollateralMint &&
       !m.state.resolved &&
       m.endTs - nowSecs >= 45 &&
-      m.poolValueUsdc > 0 &&
+      m.poolValueUsdc >= 0.5 &&
       m.oracleSpec !== null,
   );
   if (candidates.length === 0) return null;
 
-  const ranked = [...candidates].sort((a, b) => {
+  const autoOracle = candidates.filter(
+    (m) => m.isResolverAuthority || m.oracleSpec?.isCanonicalPulse,
+  );
+  const pool = autoOracle.length > 0 ? autoOracle : candidates;
+
+  const ranked = [...pool].sort((a, b) => {
     const aPriority =
-      (a.oracleSpec?.isCanonicalPulse || a.isResolverAuthority ? 0 : 1) * 10 +
+      (a.isResolverAuthority ? 0 : a.oracleSpec?.isCanonicalPulse ? 1 : 2) * 10 +
       (a.endTs - nowSecs <= 7200 ? 0 : 1);
     const bPriority =
-      (b.oracleSpec?.isCanonicalPulse || b.isResolverAuthority ? 0 : 1) * 10 +
+      (b.isResolverAuthority ? 0 : b.oracleSpec?.isCanonicalPulse ? 1 : 2) * 10 +
       (b.endTs - nowSecs <= 7200 ? 0 : 1);
     if (aPriority !== bPriority) return aPriority - bPriority;
     return a.endTs - b.endTs;
