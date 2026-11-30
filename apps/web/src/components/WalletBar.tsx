@@ -495,6 +495,29 @@ export function WalletBar(props: WalletBarProps) {
                     </button>
                   </div>
                 )}
+                {activePubkey && !balances && (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
+                    <button
+                      type="button"
+                      onClick={() => setShowRpcModal(true)}
+                      className="font-semibold hover:underline"
+                      title="Browser RPC blocked (403) — click to paste your Helius/OrbitFlare RPC key or switch to Devnet Demo"
+                    >
+                      {clusterConfig.isMainnet
+                        ? "Balance RPC 403 • Set RPC"
+                        : "Syncing Balance • Check RPC"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshBalances()}
+                      disabled={refreshingBal}
+                      className="rounded p-0.5 text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+                      title="Retry reading wallet balances"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${refreshingBal ? "animate-spin" : ""}`} />
+                    </button>
+                  </div>
+                )}
                 {!adapterConnected && !hasExtensionWallet ? (
                   <button
                     type="button"
@@ -708,6 +731,25 @@ export function WalletBar(props: WalletBarProps) {
                 </button>
               </div>
             </div>
+
+            {clusterConfig.isMainnet && (
+              <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] leading-relaxed text-amber-200">
+                <p className="font-semibold text-amber-300">
+                  Why Mainnet balances / launches fail with HTTP 403?
+                </p>
+                <p className="mt-1 text-zinc-300">
+                  Solana&apos;s public <code className="text-amber-300">api.mainnet-beta.solana.com</code> blocks browser apps (403 Access forbidden). Paste a free Helius or hackathon OrbitFlare API-key RPC below, or switch back to <strong>Devnet Demo</strong>.
+                </p>
+                <a
+                  href="https://www.helius.dev/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1.5 inline-flex items-center gap-1 font-semibold text-cyan-300 hover:underline"
+                >
+                  Get Free Mainnet RPC Key (Helius) <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            )}
 
             <p className="mb-3 text-xs text-zinc-400">
               Switch RPC between Public, OrbitFlare SG, Helius, or QuickNode without

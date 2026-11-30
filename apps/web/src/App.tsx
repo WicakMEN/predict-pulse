@@ -1171,13 +1171,28 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 </span>
               )}
             </span>
-            <button
-              type="button"
-              onClick={() => void refreshData(true)}
-              className="shrink-0 rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold hover:bg-rose-500/30"
-            >
-              Retry
-            </button>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {clusterConfig.isMainnet && /403|Forbidden|429|rate/i.test(dataError) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSavedClusterOverride("devnet");
+                    setSavedRpcOverride("");
+                    window.location.reload();
+                  }}
+                  className="rounded-lg bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-500/30"
+                >
+                  Switch to Devnet Demo
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void refreshData(true)}
+                className="rounded-lg bg-rose-500/20 px-2.5 py-1 font-semibold hover:bg-rose-500/30"
+              >
+                Retry
+              </button>
+            </div>
           </div>
         )}
 
