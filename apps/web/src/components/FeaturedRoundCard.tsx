@@ -221,7 +221,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
               type="button"
               onClick={onResetPinnedFeatured}
               className="rounded-md bg-zinc-900 px-2 py-0.5 text-[10px] text-cyan-300 ring-1 ring-white/[0.1] hover:bg-zinc-800"
-              title="Kembali ke Hot Round otomatis"
+              title="Back to automatic Hot Round"
             >
               ↺ Auto Hot
             </button>

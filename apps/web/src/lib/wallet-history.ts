@@ -340,11 +340,11 @@ export function buildAccountActivitySummary(params: {
             kind: "live",
             marketPda: entry.marketPda,
             title: mkt.isResolverAuthority
-              ? `Menunggu Oracle Auto-Resolve (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`
-              : `Market Eksternal Expired (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`,
+              ? `Awaiting Oracle Auto-Resolve (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`
+              : `External Market Expired (${currentSideBal.toFixed(2)} ${entry.side.toUpperCase()})`,
             body: mkt.isResolverAuthority
-              ? `"${question}" sudah berakhir dan menunggu siklus keeper PredictPulse.`
-              : `"${question}" dibuat oleh authority eksternal (bukan keeper PredictPulse), jadi menunggu resolve pembuatnya.`,
+              ? `"${question}" has ended and is awaiting the next PredictPulse keeper cycle.`
+              : `"${question}" was created by an external authority (outside PredictPulse keeper) and is awaiting creator resolution.`,
             timestampMs: mkt.endTs * 1000,
             market: mkt,
             actionableClaim: false,

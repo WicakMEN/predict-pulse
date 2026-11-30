@@ -72,28 +72,28 @@ export function ActivityDrawer({
         return (
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-400/35">
             <Trophy className="h-3 w-3 text-amber-300" />
-            MENANG • CLAIM +{item.tokensHeldOrWon.toFixed(2)} {collateralSymbol}
+            WON • CLAIM +{item.tokensHeldOrWon.toFixed(2)} {collateralSymbol}
           </span>
         );
       case "WON_CLAIMED":
         return (
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
             <CheckCircle2 className="h-3 w-3" />
-            MENANG &amp; CAIR (+{item.tokensHeldOrWon.toFixed(2)} {collateralSymbol})
+            WON &amp; CLAIMED (+{item.tokensHeldOrWon.toFixed(2)} {collateralSymbol})
           </span>
         );
       case "LOST":
         return (
           <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
             <XCircle className="h-3 w-3" />
-            KALAH {item.stakeUsdc > 0 ? `(-${item.stakeUsdc.toFixed(2)} ${collateralSymbol})` : ""}
+            LOST {item.stakeUsdc > 0 ? `(-${item.stakeUsdc.toFixed(2)} ${collateralSymbol})` : ""}
           </span>
         );
       case "AWAITING_AUTHORITY":
         return (
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
             <Clock className="h-3 w-3" />
-            EXPIRED • TUNGGU RESOLVE
+            EXPIRED • AWAITING RESOLVE
           </span>
         );
       case "LIVE":
@@ -109,9 +109,9 @@ export function ActivityDrawer({
           >
             <Clock className="h-3 w-3" />
             {item.leadingNow === true
-              ? "LIVE • UNGGUL"
+              ? "LIVE • WINNING"
               : item.leadingNow === false
-                ? "LIVE • TERTINGGAL"
+                ? "LIVE • TRAILING"
                 : "LIVE"}
           </span>
         );
@@ -156,7 +156,7 @@ export function ActivityDrawer({
             >
               {claimingPda === n.marketPda
                 ? "Claiming..."
-                : `Claim +${n.claimAmountUsdc.toFixed(2)} ${collateralSymbol} ke Wallet`}
+                : `Claim +${n.claimAmountUsdc.toFixed(2)} ${collateralSymbol} to Wallet`}
             </button>
           ) : null}
           {n.market && (
@@ -168,7 +168,7 @@ export function ActivityDrawer({
               }}
               className="rounded-lg border border-white/[0.1] bg-zinc-900 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-zinc-800"
             >
-              Lihat Market →
+              View Market →
             </button>
           )}
         </div>
@@ -189,12 +189,12 @@ export function ActivityDrawer({
           <div>
             <h2 className="flex items-center gap-2 text-base font-bold text-white">
               <Bell className="h-4 w-4 text-emerald-400" />
-              Notifikasi &amp; Riwayat Akun
+              Notifications &amp; Account History
             </h2>
             <p className="font-mono text-[10px] text-zinc-400">
               {activePubkey
                 ? `Wallet ${activePubkey.slice(0, 6)}...${activePubkey.slice(-6)} • ${cluster}`
-                : "Connect wallet untuk melihat histori"}
+                : "Connect a wallet to view bet history"}
             </p>
           </div>
           <button
@@ -216,13 +216,13 @@ export function ActivityDrawer({
             </div>
           </div>
           <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 p-2">
-            <div className="text-[9px] uppercase text-zinc-500">Menang</div>
+            <div className="text-[9px] uppercase text-zinc-500">Wins</div>
             <div className="font-mono text-sm font-bold text-emerald-300 tabular-nums">
               {summary.winsCount}
             </div>
           </div>
           <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 p-2">
-            <div className="text-[9px] uppercase text-zinc-500">Kalah</div>
+            <div className="text-[9px] uppercase text-zinc-500">Losses</div>
             <div className="font-mono text-sm font-bold text-rose-300 tabular-nums">
               {summary.lossesCount}
             </div>
@@ -248,7 +248,7 @@ export function ActivityDrawer({
               }`}
             >
               <Bell className="h-3.5 w-3.5" />
-              Notifikasi ({summary.notifications.length})
+              Alerts ({summary.notifications.length})
             </button>
             <button
               type="button"
@@ -260,7 +260,7 @@ export function ActivityDrawer({
               }`}
             >
               <History className="h-3.5 w-3.5" />
-              Riwayat ({summary.items.length})
+              History ({summary.items.length})
             </button>
           </div>
 
@@ -270,7 +270,7 @@ export function ActivityDrawer({
               onClick={onMarkAllRead}
               className="inline-flex items-center gap-1 text-[11px] font-medium text-cyan-300 hover:underline"
             >
-              <CheckCheck className="h-3.5 w-3.5" /> Tandai dibaca
+              <CheckCheck className="h-3.5 w-3.5" /> Mark all read
             </button>
           )}
         </div>
@@ -280,15 +280,15 @@ export function ActivityDrawer({
           {tab === "notifications" ? (
             summary.notifications.length === 0 ? (
               <div className="rounded-xl border border-white/[0.08] bg-zinc-950/70 p-6 text-center text-xs text-zinc-400">
-                Belum ada notifikasi menang/kalah. Setelah kamu pasang taruhan di market,
-                hasil &amp; tombol Claim otomatis muncul di sini!
+                No win/loss notifications yet. Once you place a prediction, results &amp;
+                Claim buttons appear here automatically!
               </div>
             ) : (
               summary.notifications.map(renderNotificationCard)
             )
           ) : summary.items.length === 0 ? (
             <div className="rounded-xl border border-white/[0.08] bg-zinc-950/70 p-6 text-center text-xs text-zinc-400">
-              Belum ada riwayat taruhan untuk wallet ini di jaringan {cluster}.
+              No bet history found for this wallet on {cluster}.
             </div>
           ) : (
             summary.items.map((item) => (
@@ -305,9 +305,9 @@ export function ActivityDrawer({
                 <div className="font-semibold text-white">{item.question}</div>
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 tabular-nums">
                   <span>
-                    Pilih: <strong className="text-white">{item.side.toUpperCase()}</strong>
+                    Side: <strong className="text-white">{item.side.toUpperCase()}</strong>
                     {item.stakeUsdc > 0
-                      ? ` • Modal ${item.stakeUsdc.toFixed(2)} ${collateralSymbol}`
+                      ? ` • Stake ${item.stakeUsdc.toFixed(2)} ${collateralSymbol}`
                       : ` • Holding ${item.tokensHeldOrWon.toFixed(2)} ${item.side.toUpperCase()}`}
                   </span>
                   <div className="flex items-center gap-2">
@@ -330,7 +330,7 @@ export function ActivityDrawer({
                         }}
                         className="font-semibold text-emerald-300 hover:underline"
                       >
-                        Detail →
+                        Details →
                       </button>
                     )}
                   </div>

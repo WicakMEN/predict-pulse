@@ -821,11 +821,11 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               <Wallet className="h-5 w-5 shrink-0 text-amber-300" />
               <div>
                 <div className="font-bold text-white">
-                  Login Wallet Diperlukan untuk Mode Real USDC (Mainnet-Beta)
+                  Wallet Login Required for Real USDC Mode (Mainnet-Beta)
                 </div>
                 <div className="text-zinc-300">
-                  Hubungkan Phantom / Solflare untuk trading dengan uang asli, atau kembali ke
-                  Free Demo (tanpa login).
+                  Connect Phantom or Solflare to trade real USDC, or return to the Free Demo
+                  (no login needed).
                 </div>
               </div>
             </div>
@@ -845,7 +845,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 }}
                 className="rounded-xl border border-white/[0.12] bg-zinc-900 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-800"
               >
-                Gunakan Free Demo (Devnet)
+                Use Free Demo (Devnet)
               </button>
             </div>
           </div>
@@ -931,7 +931,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   }}
                   className="text-cyan-300 hover:underline"
                 >
-                  Riwayat &amp; Notifikasi ({accountActivity.items.length}) →
+                  History &amp; Alerts ({accountActivity.items.length}) →
                 </button>
               </div>
             </div>

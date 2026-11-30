@@ -281,7 +281,7 @@ export function LivePriceSparkline({
             {diffPctFromStrike.toFixed(2)}%) vs Target
           </span>
           <span className="text-zinc-500">•</span>
-          <span>{effectiveWinner === "yes" ? "YES Unggul" : "NO Unggul"}</span>
+          <span>{effectiveWinner === "yes" ? "YES Leading" : "NO Leading"}</span>
         </div>
       </div>
 
@@ -314,7 +314,7 @@ export function LivePriceSparkline({
                 type="button"
                 onClick={() => setPanPct((p) => Math.min(1, p + 0.2))}
                 className="rounded-md border border-white/[0.08] bg-zinc-900 p-1 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-                title="Geser grafik ke kiri (riwayat lebih awal)"
+                title="Pan chart left (earlier history)"
               >
                 <ChevronLeft className="h-3 w-3" />
               </button>
@@ -322,7 +322,7 @@ export function LivePriceSparkline({
                 type="button"
                 onClick={() => setPanPct((p) => Math.max(0, p - 0.2))}
                 className="rounded-md border border-white/[0.08] bg-zinc-900 p-1 text-zinc-300 hover:bg-zinc-800 hover:text-white"
-                title="Geser grafik ke kanan (harga live terbaru)"
+                title="Pan chart right (latest live spot)"
               >
                 <ChevronRight className="h-3 w-3" />
               </button>
@@ -346,7 +346,7 @@ export function LivePriceSparkline({
             onClick={handleZoomIn}
             disabled={zoomScale >= 8}
             className="rounded-md border border-white/[0.08] bg-zinc-900 p-1 text-zinc-300 hover:bg-zinc-800 hover:text-white disabled:opacity-40"
-            title="Zoom In (+) atau double-klik grafik"
+            title="Zoom In (+) or double-click chart"
             aria-label="Zoom in chart"
           >
             <ZoomIn className="h-3 w-3" />
@@ -393,7 +393,7 @@ export function LivePriceSparkline({
                 hoveredMarker.side === "yes" ? "text-emerald-300" : "text-rose-300"
               }`}
             >
-              Entri {hoveredMarker.side.toUpperCase()}
+              Entry {hoveredMarker.side.toUpperCase()}
             </span>{" "}
             <span className="font-mono text-zinc-200">
               ${hoveredMarker.stakeUsdc.toFixed(2)} @{" "}
@@ -658,12 +658,12 @@ export function LivePriceSparkline({
 
         {pinnedEarlierMarkers.length > 0 && (
           <div className="mt-1 flex items-center gap-1 text-[10px] text-cyan-300">
-            <span>◀ {pinnedEarlierMarkers.length} entri taruhanmu di kiri jendela zoom ini (klik ALL untuk lihat)</span>
+            <span>◀ {pinnedEarlierMarkers.length} earlier bet entry pin(s) outside left edge (click ALL to view)</span>
           </div>
         )}
       </div>
 
-      {/* Kondisi Posisimu di Market Ini + Daftar Posisi Aktif ("Yang Gw Pasang Di Mana Aja") */}
+      {/* Live Position Status + Active Bets Across Markets */}
       <div className="mt-2.5 space-y-2 border-t border-white/[0.07] pt-2.5">
         {hasMarketPosition ? (
           <div
@@ -675,7 +675,7 @@ export function LivePriceSparkline({
           >
             <div>
               <div className="flex flex-wrap items-center gap-1.5 font-semibold text-white">
-                <span>Posisimu di Round Ini:</span>
+                <span>Your Position in This Round:</span>
                 {heldYes >= 0.001 && (
                   <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                     {heldYes.toFixed(2)} YES
@@ -688,20 +688,20 @@ export function LivePriceSparkline({
                 )}
                 {userStakeOnMarket > 0 && (
                   <span className="text-[10px] text-zinc-400">
-                    (modal ~{userStakeOnMarket.toFixed(2)} {collateralSymbol})
+                    (stake ~{userStakeOnMarket.toFixed(2)} {collateralSymbol})
                   </span>
                 )}
               </div>
               <div className="mt-0.5 text-[10px] text-zinc-300">
                 {userIsWinningMarketNow
-                  ? `Menang sementara! Jika berakhir sekarang dapat +${userWinningTokensNow.toFixed(2)} ${collateralSymbol}${
+                  ? `Currently winning! Pays +${userWinningTokensNow.toFixed(2)} ${collateralSymbol} if settled now${
                       userStakeOnMarket > 0
-                        ? ` (profit ${(userWinningTokensNow - userStakeOnMarket) >= 0 ? "+" : ""}${(userWinningTokensNow - userStakeOnMarket).toFixed(2)})`
+                        ? ` (net ${(userWinningTokensNow - userStakeOnMarket) >= 0 ? "+" : ""}${(userWinningTokensNow - userStakeOnMarket).toFixed(2)})`
                         : ""
                     }.`
-                  : `Tertinggal sementara — butuh harga ${
-                      isBullishYes ? "naik di atas" : "turun di bawah"
-                    } ${formatStrikeUsd(asset, strike)} agar balik unggul.`}
+                  : `Currently trailing — needs spot ${
+                      isBullishYes ? "above" : "below"
+                    } ${formatStrikeUsd(asset, strike)} to take the lead.`}
               </div>
             </div>
             <span
@@ -711,14 +711,14 @@ export function LivePriceSparkline({
                   : "bg-rose-500/25 text-rose-200"
               }`}
             >
-              {userIsWinningMarketNow ? "MENANG SEMENTARA" : "KALAH SEMENTARA"}
+              {userIsWinningMarketNow ? "WINNING NOW" : "TRAILING"}
             </span>
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-400">
             <span className="inline-flex items-center gap-1">
               <Target className="h-3 w-3 text-amber-400" />
-              Kondisimu di round ini: belum ada posisi YES/NO (klik YES/NO di bawah, titik entrinya muncul di grafik).
+              Your position in this round: no YES/NO shares yet (pick YES/NO below to plot entry markers on the chart).
             </span>
           </div>
         )}
@@ -726,7 +726,7 @@ export function LivePriceSparkline({
         {visiblePositions.length > 0 && (
           <div className="space-y-1">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-              Yang Kamu Pasang ({activePositions.length} posisi):
+              Your Active Calls ({activePositions.length}):
             </div>
             <div className="flex flex-wrap gap-1.5">
               {visiblePositions.map((pos) => {
@@ -775,10 +775,10 @@ export function LivePriceSparkline({
                         : isWonDone
                           ? "✅ Won"
                           : isLost
-                            ? "✕ Kalah"
+                            ? "✕ Lost"
                             : pos.leadingNow === true
-                              ? "↗ Unggul"
-                              : "↘ Kalah"}
+                              ? "↗ Winning"
+                              : "↘ Trailing"}
                     </span>
                   </button>
                 );

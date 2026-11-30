@@ -36,44 +36,44 @@ export function CoachmarkTour({
     () => [
       {
         target: "network-wallet",
-        badge: "Point 1 / 5 • Jaringan & Wallet",
-        title: isMainnet ? "Wallet Mainnet & Real USDC" : "Demo mUSDC & Switch Mainnet",
+        badge: "Step 1 / 5 • Network & Wallet",
+        title: isMainnet ? "Mainnet Wallet & Real USDC" : "Demo mUSDC & Network Switcher",
         description: isMainnet
-          ? "Klik badge MAINNET untuk atur RPC atau kembali ke Devnet Demo."
-          : "Kamu di Devnet (1,000 mUSDC gratis). Klik badge DEVNET kapanpun untuk pindah Mainnet.",
-        bullet: "Mode Demo tidak butuh modal; Real USDC wajib connect Phantom/Solflare.",
+          ? "Click the MAINNET badge to configure a private RPC or return to Devnet Demo."
+          : "You're on Devnet (1,000 free mUSDC). Click the DEVNET badge anytime to switch to Mainnet.",
+        bullet: "Demo mode needs no real funds; Real USDC requires connecting Phantom/Solflare.",
       },
       {
         target: "theme-activity",
-        badge: "Point 2 / 5 • Notifikasi, History & Tema",
-        title: "Cek Menang/Kalah, Riwayat & Tema",
+        badge: "Step 2 / 5 • Alerts, History & Theme",
+        title: "Win/Loss Alerts, History & Theme",
         description:
-          "Tombol History (🔔) berisi notifikasi menang/kalah, tombol Claim Escrow, & histori taruhanmu. Sebelahnya tombol Dark/Light.",
-        bullet: "Klik History otomatis menghapus badge merah notifikasi.",
+          "History (🔔) holds your Win/Loss alerts, Escrow Claim buttons, & trade log. Right beside it sits the Dark/Light theme toggle.",
+        bullet: "Opening History automatically clears the unread red alert badge.",
       },
       {
         target: "oracle-strip",
-        badge: "Point 3 / 5 • Live Multi-Oracle",
-        title: "Harga Gabungan 4 Oracle",
+        badge: "Step 3 / 5 • Live Multi-Oracle",
+        title: "4-Oracle Consensus Pricing",
         description:
-          "Harga berasal dari median Pyth, Jupiter, DeFiLlama, & CoinGecko. Klik kartu koin untuk filter atau ikon mata untuk audit.",
-        bullet: "Melindungi settlement dari manipulasi satu sumber harga.",
+          "Spot quotes use the median of Pyth, Jupiter, DeFiLlama, & CoinGecko. Click an asset card to filter markets or the Eye icon to audit feeds.",
+        bullet: "Protects round settlement against single-source price manipulation.",
       },
       {
         target: "hot-round",
-        badge: "Point 4 / 5 • Quick-Bet & Grafik",
-        title: "Grafik 1 Jam vs Garis Target",
+        badge: "Step 4 / 5 • Quick-Bet & Live Chart",
+        title: "Zoomable Chart vs Target Strike",
         description:
-          "Garis kuning putus-putus adalah target strike. Pilih nominal lalu tap YES (Above) atau NO (Below) langsung 1 klik!",
-        bullet: `Token pemenang bernilai 1.00 ${collateralSymbol} saat selesai.`,
+          "The dashed amber line marks the target strike. Zoom the chart, choose your stake, and back YES (Above) or NO (Below) in 1 tap.",
+        bullet: `Winning shares settle for 1.00 ${collateralSymbol} each once the round ends.`,
       },
       {
         target: "nav-tabs",
-        badge: "Point 5 / 5 • Menu Fitur Utama",
+        badge: "Step 5 / 5 • Core Tabs",
         title: "Markets, Vaults, Launch Studio & Proofs",
         description:
-          "Patungan LP di Commitment Vaults, buat market sendiri di Launch Studio, atau cek bukti konsensus di Oracle Proofs.",
-        bullet: "Siap bermain — klik Selesai untuk mencoba langsung!",
+          "Crowdfund LP liquidity in Commitment Vaults, deploy custom markets in Launch Studio, or audit SHA-256 proofs in Oracle Proofs.",
+        bullet: "All set — click Finish to start predicting!",
       },
     ],
     [isMainnet, collateralSymbol],
@@ -263,11 +263,11 @@ export function CoachmarkTour({
             >
               {isLast ? (
                 <>
-                  Selesai <CheckCircle2 className="h-3.5 w-3.5" />
+                  Finish <CheckCircle2 className="h-3.5 w-3.5" />
                 </>
               ) : (
                 <>
-                  Lanjut <ArrowRight className="h-3.5 w-3.5" />
+                  Next <ArrowRight className="h-3.5 w-3.5" />
                 </>
               )}
             </button>

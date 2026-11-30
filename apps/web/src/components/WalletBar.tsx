@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import {
-  Activity,
   Bell,
   Check,
   Compass,
@@ -28,6 +27,7 @@ import type { BurnerStatus } from "../hooks/useBurnerWallet";
 import type { BurnerBalances, FundBurnerResult } from "../lib/burner";
 import type { ResolverHealthView } from "../lib/market-client";
 import type { UiTheme } from "../lib/ux-helpers";
+import { PredictPulseLogo } from "./PredictPulseLogo";
 import {
   getSavedRpcOverride,
   isValidHttpUrl,
@@ -187,9 +187,7 @@ export function WalletBar(props: WalletBarProps) {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
           {/* Brand + Cluster Status */}
           <div data-tour="network-wallet" className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-400/35">
-              <Activity className="h-5 w-5 text-emerald-400" />
-            </div>
+            <PredictPulseLogo size={34} />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-base font-extrabold tracking-tight text-white">
@@ -296,7 +294,7 @@ export function WalletBar(props: WalletBarProps) {
                   type="button"
                   onClick={onOpenActivity}
                   className="relative inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2.5 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:border-cyan-400/40 hover:text-white active:scale-[0.98]"
-                  title="Notifikasi Menang/Kalah & Riwayat Akun"
+                  title="Win/Loss Notifications & Account History"
                 >
                   <Bell className="h-3.5 w-3.5 text-cyan-300" />
                   <span className="hidden md:inline">History</span>
@@ -325,7 +323,7 @@ export function WalletBar(props: WalletBarProps) {
                   type="button"
                   onClick={onReplayIntro}
                   className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-zinc-900/90 px-2 py-1.5 text-xs font-semibold text-zinc-300 transition-all hover:border-white/[0.2] hover:text-white active:scale-[0.98]"
-                  title="Lihat Halaman Awal / Intro"
+                  title="View Intro / Welcome Screen"
                 >
                   <Home className="h-3.5 w-3.5" />
                 </button>
