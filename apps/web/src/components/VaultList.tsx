@@ -24,6 +24,7 @@ import {
   type UserVaultPosition,
 } from "../lib/market-client";
 import { formatUsd } from "./OracleTickerStrip";
+import { useLiveClockSecs } from "../hooks/useClock";
 
 interface VaultListProps {
   vaults: PulseVaultView[];
@@ -33,7 +34,7 @@ interface VaultListProps {
   collateralBalance: number | null;
   includeAllDevnet: boolean;
   clusterConfig: ClusterConfig;
-  nowSecs: number;
+  nowSecs?: number;
   onRefreshAll: () => Promise<void>;
   onOpenMarketByPda: (marketPda: string) => void;
   onOpenLaunchVault: () => void;
@@ -58,13 +59,13 @@ export function VaultList(props: VaultListProps) {
     collateralBalance,
     includeAllDevnet,
     clusterConfig,
-    nowSecs,
     onRefreshAll,
     onOpenMarketByPda,
     onOpenLaunchVault,
     onToggleIncludeAll,
     onNotify,
   } = props;
+  const nowSecs = useLiveClockSecs(true);
 
   const [commitAmounts, setCommitAmounts] = useState<Record<string, string>>({});
   const [positions, setPositions] = useState<Record<string, UserVaultPosition | null>>({});

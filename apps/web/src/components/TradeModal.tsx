@@ -54,6 +54,7 @@ import { ConfettiBurst } from "./ConfettiBurst";
 import { LivePriceSparkline } from "./LivePriceSparkline";
 import { formatUsd } from "./OracleTickerStrip";
 import { getAssetLiveSnapshot } from "../lib/live-price-feed";
+import { useLiveClockSecs } from "../hooks/useClock";
 import type { AccountActivityItem, WalletTradeRecord } from "../lib/wallet-history";
 
 interface TradeModalProps {
@@ -66,7 +67,7 @@ interface TradeModalProps {
   clusterConfig: ClusterConfig;
   resolverUrl: string;
   viaResolver: boolean;
-  nowSecs: number;
+  nowSecs?: number;
   viewMode?: UiViewMode;
   initialDirection?: SwapDirection;
   initialAmountStr?: string;
@@ -109,7 +110,6 @@ export function TradeModal(props: TradeModalProps) {
     clusterConfig,
     resolverUrl,
     viaResolver,
-    nowSecs,
     viewMode = "simple",
     initialDirection,
     initialAmountStr,
@@ -122,6 +122,7 @@ export function TradeModal(props: TradeModalProps) {
     onNotify,
   } = props;
 
+  const nowSecs = useLiveClockSecs(!market.state.resolved);
   const isSimple = viewMode === "simple";
   const humanQuestion = formatHumanMarketQuestion(market.oracleSpec, market.name);
   const sideLabels = getOutcomeDirectionLabels(market.oracleSpec);

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { poolValue, type SwapDirection } from "@pm-amm/sdk";
 import {
   ArrowDownRight,
@@ -28,10 +29,11 @@ import {
   type UiViewMode,
 } from "../lib/ux-helpers";
 import { formatUsd } from "./OracleTickerStrip";
+import { useLiveClockSecs } from "../hooks/useClock";
 
 interface MarketCardProps {
   market: PulseMarketView;
-  nowSecs: number;
+  nowSecs?: number;
   collateralSymbol: string;
   expectedCollateralMint: string;
   viewMode: UiViewMode;
@@ -39,15 +41,19 @@ interface MarketCardProps {
   onOpenTrade: (market: PulseMarketView, initialDirection?: SwapDirection) => void;
 }
 
-export function MarketCard({
+export const MarketCard = memo(function MarketCard({
   market,
-  nowSecs,
+  nowSecs: coarseNowProp,
   collateralSymbol,
   expectedCollateralMint,
   viewMode,
   holding,
   onOpenTrade,
 }: MarketCardProps) {
+  const baseNow = coarseNowProp ?? Math.floor(Date.now() / 1000);
+  const needsPerSecondTick = !market.state.resolved && market.endTs > baseNow && market.endTs - baseNow <= 3600;
+  const liveClock = useLiveClockSecs(needsPerSecondTick);
+  const nowSecs = needsPerSecondTick ? liveClock : baseNow;
   const secondsLeft = Math.max(0, market.endTs - nowSecs);
   const expired = secondsLeft === 0;
   const resolved = market.state.resolved;
@@ -121,7 +127,7 @@ export function MarketCard({
       : 0;
 
   return (
-    <div className="pp-spotlight group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111218] p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-400/35 hover:bg-[#151720]">
+    <div className="pp-spotlight pp-card-perf pp-card-interactive group flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111218] p-4 hover:-translate-y-0.5 hover:border-emerald-400/35 hover:bg-[#151720]">
       <div>
         {/* Top Row: Asset + Status Badge */}
         <div className="mb-2.5 flex items-center justify-between gap-2">
@@ -440,4 +446,4 @@ export function MarketCard({
       )}
     </div>
   );
-}
+});

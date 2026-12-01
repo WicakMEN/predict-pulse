@@ -1,4 +1,16 @@
-import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Component,
+  type ErrorInfo,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { PmAmmClient, solscanTxUrl, type SwapDirection } from "@pm-amm/sdk";
 import { PublicKey } from "@solana/web3.js";
 import {
@@ -18,6 +30,7 @@ import {
   Microscope,
   PlusCircle,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sparkles,
   Trophy,
@@ -25,22 +38,16 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { evaluateOracleOutcome, type OracleConsensusResult, type PulseAssetSymbol } from "@predict-pulse/shared";
-import { ActivityDrawer } from "./components/ActivityDrawer";
-import { CoachmarkTour } from "./components/CoachmarkTour";
+import type { OracleConsensusResult, PulseAssetSymbol } from "@predict-pulse/shared";
 import { ConfettiBurst } from "./components/ConfettiBurst";
 import { CursorEffectsLayer } from "./components/CursorEffectsLayer";
 import { FeaturedRoundCard } from "./components/FeaturedRoundCard";
-import { LaunchStudio } from "./components/LaunchStudio";
 import { MarketCard } from "./components/MarketCard";
 import { OnboardingLanding } from "./components/OnboardingLanding";
 import { OracleTickerStrip } from "./components/OracleTickerStrip";
-import { ProofsAndMathView } from "./components/ProofsAndMathView";
-import { TractionStatsPanel } from "./components/TractionStatsPanel";
-import { TradeModal } from "./components/TradeModal";
-import { VaultList } from "./components/VaultList";
 import { WalletBar, type WalletMode } from "./components/WalletBar";
 import { useBurnerWallet } from "./hooks/useBurnerWallet";
+import { useCoarseClockSecs } from "./hooks/useClock";
 import { fundBurner, getBurnerBalances, type BurnerBalances } from "./lib/burner";
 import {
   getSavedRpcOverride,
@@ -93,10 +100,54 @@ import {
   type AccountActivityItem,
   type WalletTradeRecord,
 } from "./lib/wallet-history";
-import { ingestOracleConsensusMap, useLatestFastPrices } from "./lib/live-price-feed";
+import { ingestOracleConsensusMap } from "./lib/live-price-feed";
+
+const loadActivityDrawer = () =>
+  import("./components/ActivityDrawer").then((m) => ({ default: m.ActivityDrawer }));
+const loadCoachmarkTour = () =>
+  import("./components/CoachmarkTour").then((m) => ({ default: m.CoachmarkTour }));
+const loadLaunchStudio = () =>
+  import("./components/LaunchStudio").then((m) => ({ default: m.LaunchStudio }));
+const loadProofsAndMathView = () =>
+  import("./components/ProofsAndMathView").then((m) => ({ default: m.ProofsAndMathView }));
+const loadTractionStatsPanel = () =>
+  import("./components/TractionStatsPanel").then((m) => ({ default: m.TractionStatsPanel }));
+const loadTradeModal = () =>
+  import("./components/TradeModal").then((m) => ({ default: m.TradeModal }));
+const loadVaultList = () =>
+  import("./components/VaultList").then((m) => ({ default: m.VaultList }));
+
+const ActivityDrawer = lazy(loadActivityDrawer);
+const CoachmarkTour = lazy(loadCoachmarkTour);
+const LaunchStudio = lazy(loadLaunchStudio);
+const ProofsAndMathView = lazy(loadProofsAndMathView);
+const TractionStatsPanel = lazy(loadTractionStatsPanel);
+const TradeModal = lazy(loadTradeModal);
+const VaultList = lazy(loadVaultList);
 
 type MainTab = "markets" | "vaults" | "launch" | "traction" | "proofs";
 type StatusFilter = "live" | "pending" | "resolved" | "all";
+type MarketSort = "soonest" | "tvl" | "my_bets";
+
+function prefetchTabChunk(tab: MainTab): void {
+  if (tab === "vaults") void loadVaultList();
+  else if (tab === "launch") void loadLaunchStudio();
+  else if (tab === "traction") void loadTractionStatsPanel();
+  else if (tab === "proofs") void loadProofsAndMathView();
+}
+
+function TabLoadingSkeleton() {
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+      {[1, 2, 3].map((i) => (
+        <div
+          key={i}
+          className="pp-skeleton h-52 rounded-2xl border border-white/[0.07]"
+        />
+      ))}
+    </div>
+  );
+}
 
 interface ToastItem {
   id: number;
@@ -159,7 +210,7 @@ class TerminalErrorBoundary extends Component<
   }
 }
 
-const MARKET_PAGE_SIZE = 48;
+const MARKET_PAGE_SIZE = 12;
 
 function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const { clusterConfig, resolverUrl } = runtime;
@@ -195,10 +246,12 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [launchInitialMode, setLaunchInitialMode] = useState<"market" | "vault">("market");
   const [selectedAsset, setSelectedAsset] = useState<PulseAssetSymbol | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("live");
+  const [marketSearch, setMarketSearch] = useState("");
+  const deferredSearch = useDeferredValue(marketSearch);
+  const [marketSort, setMarketSort] = useState<MarketSort>("soonest");
   const [includeAllDevnet, setIncludeAllDevnet] = useState(false);
   const [visibleMarketCount, setVisibleMarketCount] = useState(MARKET_PAGE_SIZE);
   const [pinnedFeaturedPda, setPinnedFeaturedPda] = useState<string | null>(null);
-  const fastPrices = useLatestFastPrices();
   const announcedResolvedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -206,6 +259,15 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     document.documentElement.style.colorScheme = uiTheme === "light" ? "light" : "dark";
     setSavedUiTheme(uiTheme);
   }, [uiTheme]);
+
+  // Gently pre-warm the TradeModal chunk after initial render settles so tapping any card opens instantly
+  useEffect(() => {
+    if (!hasEntered) return;
+    const timer = window.setTimeout(() => {
+      void loadTradeModal();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [hasEntered]);
 
   const handleToggleTheme = useCallback(() => {
     setUiTheme((prev) => (prev === "light" ? "dark" : "light"));
@@ -237,7 +299,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const [selectedMarketFallback, setSelectedMarketFallback] = useState<PulseMarketView | null>(null);
   const [modalInitialDirection, setModalInitialDirection] = useState<SwapDirection | undefined>(undefined);
   const [modalInitialAmountStr, setModalInitialAmountStr] = useState<string | undefined>(undefined);
-  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
+  const nowSecs = useCoarseClockSecs(10);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const fetchSeqRef = useRef(0);
   const resolverBackoffUntilRef = useRef(0);
@@ -421,17 +483,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     return () => clearInterval(id);
   }, [refreshData]);
 
-  // 1s UI countdown ticker (no RPC calls)
-  useEffect(() => {
-    const id = setInterval(() => {
-      setNowSecs(Math.floor(Date.now() / 1000));
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
-
   useEffect(() => {
     setVisibleMarketCount(MARKET_PAGE_SIZE);
-  }, [selectedAsset, statusFilter, includeAllDevnet]);
+  }, [selectedAsset, statusFilter, includeAllDevnet, deferredSearch, marketSort]);
 
   const refreshWalletHoldings = useCallback(async () => {
     if (!activePubkey || markets.length === 0) {
@@ -610,15 +664,51 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     };
   }, [assetScopedMarkets, nowSecs]);
 
+  const myHeldPdaSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const [pda, h] of Object.entries(walletHoldings.holdingsByMarket)) {
+      if (h.yesBalance > 0.001 || h.noBalance > 0.001) {
+        s.add(pda);
+      }
+    }
+    return s;
+  }, [walletHoldings.holdingsByMarket]);
+
   const filteredMarkets = useMemo(() => {
-    return assetScopedMarkets.filter((m) => {
+    const query = deferredSearch.trim().toLowerCase();
+    const list = assetScopedMarkets.filter((m) => {
       const isExpired = nowSecs >= m.endTs;
-      if (statusFilter === "live") return !m.state.resolved && !isExpired;
-      if (statusFilter === "pending") return !m.state.resolved && isExpired;
-      if (statusFilter === "resolved") return m.state.resolved;
+      if (statusFilter === "live" && (m.state.resolved || isExpired)) return false;
+      if (statusFilter === "pending" && (m.state.resolved || !isExpired)) return false;
+      if (statusFilter === "resolved" && !m.state.resolved) return false;
+      if (query) {
+        const asset = m.oracleSpec?.asset.toLowerCase() ?? "";
+        const strike = m.oracleSpec ? String(m.oracleSpec.strike) : "";
+        const haystack = `${m.name} ${asset} ${strike} ${m.marketPda}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
       return true;
     });
-  }, [assetScopedMarkets, statusFilter, nowSecs]);
+
+    if (marketSort === "tvl") {
+      return [...list].sort(
+        (a, b) => (b.poolValueUsdc || 0) - (a.poolValueUsdc || 0) || a.endTs - b.endTs,
+      );
+    }
+    if (marketSort === "my_bets") {
+      return [...list].sort((a, b) => {
+        const aHeld = myHeldPdaSet.has(a.marketPda) ? 1 : 0;
+        const bHeld = myHeldPdaSet.has(b.marketPda) ? 1 : 0;
+        if (aHeld !== bHeld) return bHeld - aHeld;
+        return a.endTs - b.endTs;
+      });
+    }
+    // Default "soonest": live markets expiring soonest first, then most recent resolved
+    return [...list].sort((a, b) => {
+      if (a.state.resolved !== b.state.resolved) return a.state.resolved ? 1 : -1;
+      return a.state.resolved ? b.endTs - a.endTs : a.endTs - b.endTs;
+    });
+  }, [assetScopedMarkets, statusFilter, nowSecs, deferredSearch, marketSort, myHeldPdaSet]);
 
   const visibleMarkets = useMemo(
     () => filteredMarkets.slice(0, visibleMarketCount),
@@ -647,19 +737,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       WON_CLAIMED: 3,
       LOST: 4,
     };
-    return accountActivity.items
-      .map((item) => {
-        const mkt = item.market;
-        const spec = mkt?.oracleSpec;
-        const liveSpot = spec ? fastPrices[spec.asset] ?? mkt?.spotPrice ?? null : null;
-        if (mkt && !mkt.state.resolved && spec && liveSpot !== null && liveSpot > 0) {
-          const implied = evaluateOracleOutcome(spec, liveSpot);
-          return { ...item, leadingNow: implied === item.side };
-        }
-        return item;
-      })
-      .sort((a, b) => rank[a.status] - rank[b.status] || b.timestampMs - a.timestampMs);
-  }, [accountActivity.items, fastPrices]);
+    return [...accountActivity.items].sort(
+      (a, b) => rank[a.status] - rank[b.status] || b.timestampMs - a.timestampMs,
+    );
+  }, [accountActivity.items]);
 
   const autoFeaturedMarket = useMemo(
     () =>
@@ -736,6 +817,21 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
     void refreshData(true);
   };
 
+  const handleOpenActivity = useCallback(() => {
+    void loadActivityDrawer();
+    setShowActivity(true);
+    handleMarkAllNotifsRead();
+  }, [handleMarkAllNotifsRead]);
+
+  const handleReplayIntro = useCallback(() => {
+    setHasEntered(false);
+  }, []);
+
+  const handleOpenGuide = useCallback(() => {
+    void loadCoachmarkTour();
+    setShowTour(true);
+  }, []);
+
   if (!hasEntered) {
     return (
       <>
@@ -796,24 +892,20 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         cursorFxEnabled={cursorFxEnabled}
         onToggleCursorFx={handleToggleCursorFx}
         unreadNotifsCount={accountActivity.unreadCount}
-        onOpenActivity={() => {
-          setShowActivity(true);
-          handleMarkAllNotifsRead();
-        }}
-        onReplayIntro={() => setHasEntered(false)}
+        onOpenActivity={handleOpenActivity}
+        onReplayIntro={handleReplayIntro}
         onRefreshBalances={refreshBalances}
         onRefillBurner={burner.refill}
         onRefillAdapter={refillAdapter}
         onExportBurner={burner.exportKey}
         onImportBurner={burner.importKey}
         onResetBurner={burner.reset}
-        onOpenGuide={() => setShowTour(true)}
-        onNotify={(k, m) => notify(k, m)}
+        onOpenGuide={handleOpenGuide}
+        onNotify={notify}
       />
 
       <OracleTickerStrip
         prices={prices}
-        fastPrices={fastPrices}
         selectedAsset={selectedAsset}
         onSelectAsset={setSelectedAsset}
       />
@@ -1169,7 +1261,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all active:scale-[0.98] ${
+                  onMouseEnter={() => prefetchTabChunk(t.id)}
+                  onFocus={() => prefetchTabChunk(t.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors active:scale-[0.98] ${
                     activeTab === t.id
                       ? "bg-gradient-to-r from-emerald-500/20 to-cyan-500/20 text-white ring-1 ring-emerald-400/40"
                       : "text-zinc-400 hover:text-zinc-200"
@@ -1357,8 +1451,8 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         {/* MARKETS VIEW */}
         {activeTab === "markets" && (
           <div key="markets" className="pp-animate-panel">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
                     { id: "live", label: "Live Trading", count: statusCounts.live },
@@ -1371,7 +1465,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                     key={s.id}
                     type="button"
                     onClick={() => setStatusFilter(s.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all active:scale-[0.98] ${
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors active:scale-[0.98] ${
                       statusFilter === s.id
                         ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
                         : "bg-zinc-900/75 text-zinc-400 hover:text-zinc-200"
@@ -1383,24 +1477,76 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                     </span>
                   </button>
                 ))}
+                {selectedAsset !== "ALL" && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAsset("ALL")}
+                    className="ml-1 text-xs font-medium text-cyan-300 hover:underline"
+                  >
+                    {selectedAsset} only • Clear
+                  </button>
+                )}
               </div>
-              {selectedAsset !== "ALL" && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedAsset("ALL")}
-                  className="text-xs text-cyan-300 hover:underline"
-                >
-                  Showing {selectedAsset} only • Clear filter
-                </button>
-              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    type="text"
+                    value={marketSearch}
+                    onChange={(e) => setMarketSearch(e.target.value)}
+                    placeholder="Search SOL, $72..."
+                    aria-label="Search markets"
+                    className="w-40 rounded-lg border border-white/[0.08] bg-zinc-900/80 py-1.5 pl-8 pr-7 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400/40 focus:outline-none sm:w-48"
+                  />
+                  {marketSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMarketSearch("")}
+                      aria-label="Clear search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center rounded-lg bg-zinc-900/80 p-0.5 ring-1 ring-white/[0.08]">
+                  {(
+                    [
+                      { id: "soonest", label: "Soonest" },
+                      { id: "tvl", label: "Top TVL" },
+                      { id: "my_bets", label: "My Bets" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setMarketSort(opt.id)}
+                      className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        marketSort === opt.id
+                          ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {opt.label}
+                      {opt.id === "my_bets" && myHeldPdaSet.size > 0 && (
+                        <span className="rounded bg-emerald-500/20 px-1 font-mono text-[9px] text-emerald-300 tabular-nums">
+                          {myHeldPdaSet.size}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             {loading ? (
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {[1, 2, 3].map((i) => (
+                {[1, 2, 3, 4, 5, 6].map((i) => (
                   <div
                     key={i}
-                    className="h-56 animate-pulse rounded-2xl border border-white/[0.07] bg-zinc-900/50"
+                    className="pp-skeleton h-56 rounded-2xl border border-white/[0.07]"
                   />
                 ))}
               </div>
@@ -1414,11 +1560,20 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   No markets match this filter
                 </h3>
                 <p className="mx-auto mt-1 max-w-md text-xs text-zinc-400">
-                  Launch a 5m–60m crypto Pulse Market in one click or enable{" "}
-                  <em>Include All {clusterConfig.cluster} Markets</em> to browse every
-                  on-chain pool.
+                  {marketSearch.trim()
+                    ? `No markets matched "${marketSearch.trim()}". Clear the search or launch a custom round.`
+                    : `Launch a 5m–60m crypto Pulse Market in one click or enable Include All ${clusterConfig.cluster} Markets to browse every on-chain pool.`}
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {marketSearch.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setMarketSearch("")}
+                      className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      Clear Search
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setActiveTab("launch")}
@@ -1450,7 +1605,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                       expectedCollateralMint={clusterConfig.collateralMint.toBase58()}
                       viewMode={viewMode}
                       holding={walletHoldings.holdingsByMarket[m.marketPda] ?? null}
-                      onOpenTrade={(mkt, initialDir) => openTradeModal(mkt, initialDir)}
+                      onOpenTrade={openTradeModal}
                     />
                   ))}
                 </div>
@@ -1476,137 +1631,155 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         {/* VAULTS VIEW */}
         {activeTab === "vaults" && (
           <div key="vaults" className="pp-animate-panel">
-            <VaultList
-              vaults={vaults}
-              client={activeClient}
-              readClient={readClient}
-              activePubkey={activePubkey}
-              collateralBalance={activeBalances?.usdc ?? null}
-              includeAllDevnet={includeAllDevnet}
-              clusterConfig={clusterConfig}
-              nowSecs={nowSecs}
-              onRefreshAll={async () => {
-                await Promise.all([refreshData(true), refreshBalances()]);
-              }}
-              onOpenMarketByPda={handleOpenMarketByPda}
-              onOpenLaunchVault={() => {
-                setLaunchInitialMode("vault");
-                setActiveTab("launch");
-              }}
-              onToggleIncludeAll={() => setIncludeAllDevnet(true)}
-              onNotify={notify}
-            />
+            <Suspense fallback={<TabLoadingSkeleton />}>
+              <VaultList
+                vaults={vaults}
+                client={activeClient}
+                readClient={readClient}
+                activePubkey={activePubkey}
+                collateralBalance={activeBalances?.usdc ?? null}
+                includeAllDevnet={includeAllDevnet}
+                clusterConfig={clusterConfig}
+                nowSecs={nowSecs}
+                onRefreshAll={async () => {
+                  await Promise.all([refreshData(true), refreshBalances()]);
+                }}
+                onOpenMarketByPda={handleOpenMarketByPda}
+                onOpenLaunchVault={() => {
+                  setLaunchInitialMode("vault");
+                  setActiveTab("launch");
+                }}
+                onToggleIncludeAll={() => setIncludeAllDevnet(true)}
+                onNotify={notify}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* LAUNCH STUDIO */}
         {activeTab === "launch" && (
           <div key="launch" className="pp-animate-panel">
-            <LaunchStudio
-              prices={prices}
-              client={activeClient}
-              collateralBalance={activeBalances?.usdc ?? null}
-              solBalance={activeBalances?.sol ?? null}
-              initialMode={launchInitialMode}
-              clusterConfig={clusterConfig}
-              resolverUrl={resolverUrl}
-              viaResolver={viaResolver}
-              resolverHealth={resolverHealth}
-              onCreated={async (targetTab) => {
-                await Promise.all([refreshData(true), refreshBalances()]);
-                setActiveTab(targetTab);
-              }}
-              onNotify={notify}
-            />
+            <Suspense fallback={<TabLoadingSkeleton />}>
+              <LaunchStudio
+                prices={prices}
+                client={activeClient}
+                collateralBalance={activeBalances?.usdc ?? null}
+                solBalance={activeBalances?.sol ?? null}
+                initialMode={launchInitialMode}
+                clusterConfig={clusterConfig}
+                resolverUrl={resolverUrl}
+                viaResolver={viaResolver}
+                resolverHealth={resolverHealth}
+                onCreated={async (targetTab) => {
+                  await Promise.all([refreshData(true), refreshBalances()]);
+                  setActiveTab(targetTab);
+                }}
+                onNotify={notify}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* TRACTION & LEADERS */}
         {activeTab === "traction" && (
           <div key="traction" className="pp-animate-panel">
-            <TractionStatsPanel
-              markets={markets}
-              vaults={vaults}
-              resolutions={resolutions}
-              activityStats={activityStats}
-              clusterConfig={clusterConfig}
-              nowSecs={nowSecs}
-              onSelectMarket={(mkt) => openTradeModal(mkt)}
-            />
+            <Suspense fallback={<TabLoadingSkeleton />}>
+              <TractionStatsPanel
+                markets={markets}
+                vaults={vaults}
+                resolutions={resolutions}
+                activityStats={activityStats}
+                clusterConfig={clusterConfig}
+                nowSecs={nowSecs}
+                onSelectMarket={openTradeModal}
+              />
+            </Suspense>
           </div>
         )}
 
         {/* PROOFS & MATH */}
         {activeTab === "proofs" && (
           <div key="proofs" className="pp-animate-panel">
-            <ProofsAndMathView
-              resolutions={resolutions}
-              markets={markets}
-              clusterConfig={clusterConfig}
-              onOpenMarketByPda={handleOpenMarketByPda}
-            />
+            <Suspense fallback={<TabLoadingSkeleton />}>
+              <ProofsAndMathView
+                resolutions={resolutions}
+                markets={markets}
+                clusterConfig={clusterConfig}
+                onOpenMarketByPda={handleOpenMarketByPda}
+              />
+            </Suspense>
           </div>
         )}
       </main>
 
       {/* Trade / LP Modal */}
       {selectedMarket && (
-        <TradeModal
-          market={selectedMarket}
-          client={activeClient}
-          readClient={readClient}
-          activePubkey={activePubkey}
-          collateralBalance={activeBalances?.usdc ?? null}
-          solBalance={activeBalances?.sol ?? null}
-          clusterConfig={clusterConfig}
-          resolverUrl={resolverUrl}
-          viaResolver={viaResolver}
-          nowSecs={nowSecs}
-          viewMode={viewMode}
-          initialDirection={modalInitialDirection}
-          initialAmountStr={modalInitialAmountStr}
-          userTrades={walletTrades}
-          activePositions={activePositionsForChart}
-          onSelectMarketPda={(pda) => void handleOpenMarketByPda(pda)}
-          onClose={() => {
-            setSelectedMarketPda(null);
-            setSelectedMarketFallback(null);
-            setModalInitialDirection(undefined);
-            setModalInitialAmountStr(undefined);
-          }}
-          onTradeRecorded={handleRecordTrade}
-          onSuccess={async () => {
-            await Promise.all([
-              refreshData(true),
-              refreshBalances(),
-              refreshWalletHoldings(),
-            ]);
-          }}
-          onNotify={notify}
-        />
+        <Suspense fallback={null}>
+          <TradeModal
+            market={selectedMarket}
+            client={activeClient}
+            readClient={readClient}
+            activePubkey={activePubkey}
+            collateralBalance={activeBalances?.usdc ?? null}
+            solBalance={activeBalances?.sol ?? null}
+            clusterConfig={clusterConfig}
+            resolverUrl={resolverUrl}
+            viaResolver={viaResolver}
+            nowSecs={nowSecs}
+            viewMode={viewMode}
+            initialDirection={modalInitialDirection}
+            initialAmountStr={modalInitialAmountStr}
+            userTrades={walletTrades}
+            activePositions={activePositionsForChart}
+            onSelectMarketPda={(pda) => void handleOpenMarketByPda(pda)}
+            onClose={() => {
+              setSelectedMarketPda(null);
+              setSelectedMarketFallback(null);
+              setModalInitialDirection(undefined);
+              setModalInitialAmountStr(undefined);
+            }}
+            onTradeRecorded={handleRecordTrade}
+            onSuccess={async () => {
+              await Promise.all([
+                refreshData(true),
+                refreshBalances(),
+                refreshWalletHoldings(),
+              ]);
+            }}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Real-Element Spotlight Coachmark Bubble Tour */}
-      <CoachmarkTour
-        open={showTour}
-        isMainnet={clusterConfig.isMainnet}
-        collateralSymbol={clusterConfig.collateralSymbol}
-        onClose={() => setShowTour(false)}
-      />
+      {showTour && (
+        <Suspense fallback={null}>
+          <CoachmarkTour
+            open={showTour}
+            isMainnet={clusterConfig.isMainnet}
+            collateralSymbol={clusterConfig.collateralSymbol}
+            onClose={() => setShowTour(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Wallet Bet History & Win/Loss Notification Drawer */}
-      <ActivityDrawer
-        open={showActivity}
-        summary={accountActivity}
-        cluster={clusterConfig.cluster}
-        collateralSymbol={clusterConfig.collateralSymbol}
-        activePubkey={activePubkey}
-        claimingPda={claimingPda}
-        onClose={() => setShowActivity(false)}
-        onMarkAllRead={handleMarkAllNotifsRead}
-        onClaimWin={handleQuickClaimWin}
-        onOpenMarket={(mkt) => openTradeModal(mkt)}
-      />
+      {showActivity && (
+        <Suspense fallback={null}>
+          <ActivityDrawer
+            open={showActivity}
+            summary={accountActivity}
+            cluster={clusterConfig.cluster}
+            collateralSymbol={clusterConfig.collateralSymbol}
+            activePubkey={activePubkey}
+            claimingPda={claimingPda}
+            onClose={() => setShowActivity(false)}
+            onMarkAllRead={handleMarkAllNotifsRead}
+            onClaimWin={handleQuickClaimWin}
+            onOpenMarket={openTradeModal}
+          />
+        </Suspense>
+      )}
 
       {/* Toast Stack */}
       {toasts.length > 0 && (

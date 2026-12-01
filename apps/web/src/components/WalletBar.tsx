@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletMultiButton } from "@solana/wallet-adapter-react-ui";
 import {
@@ -66,7 +66,7 @@ interface WalletBarProps {
   onNotify: (kind: "success" | "error" | "info", msg: string) => void;
 }
 
-export function WalletBar(props: WalletBarProps) {
+export const WalletBar = memo(function WalletBar(props: WalletBarProps) {
   const {
     clusterConfig,
     walletMode,
@@ -183,7 +183,7 @@ export function WalletBar(props: WalletBarProps) {
 
   return (
     <>
-      <header className="border-b border-white/[0.08] bg-[#090d16]/95 backdrop-blur-xl md:sticky md:top-0 md:z-30">
+      <header className="border-b border-white/[0.08] bg-[#090d16]/92 backdrop-blur-md md:sticky md:top-0 md:z-30">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2.5 px-4 py-2.5">
           {/* Brand + Cluster Status */}
           <div data-tour="network-wallet" className="flex items-center gap-3">
@@ -909,4 +909,4 @@ export function WalletBar(props: WalletBarProps) {
       )}
     </>
   );
-}
+});

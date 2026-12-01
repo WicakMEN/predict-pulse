@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { solscanTxUrl, type PmAmmClient, type SwapDirection } from "@pm-amm/sdk";
 import { PublicKey } from "@solana/web3.js";
 import { ArrowDownRight, ArrowUpRight, Flame, Share2, SlidersHorizontal, Zap } from "lucide-react";
@@ -20,6 +20,7 @@ import { ConfettiBurst } from "./ConfettiBurst";
 import { LivePriceSparkline } from "./LivePriceSparkline";
 import { formatUsd } from "./OracleTickerStrip";
 import { getAssetLiveSnapshot, useAssetLiveFeed } from "../lib/live-price-feed";
+import { useLiveClockSecs } from "../hooks/useClock";
 import type { AccountActivityItem, WalletTradeRecord } from "../lib/wallet-history";
 
 interface FeaturedRoundCardProps {
@@ -29,7 +30,7 @@ interface FeaturedRoundCardProps {
   collateralBalance: number | null;
   solBalance: number | null;
   clusterConfig: ClusterConfig;
-  nowSecs: number;
+  nowSecs?: number;
   viewMode: UiViewMode;
   userHolding?: { yesBalance: number; noBalance: number } | null;
   userTrades?: WalletTradeRecord[];
@@ -58,7 +59,7 @@ interface FeaturedRoundCardProps {
 
 const PRESET_AMOUNTS = ["1", "5", "10", "25"];
 
-export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
+export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: FeaturedRoundCardProps) {
   const {
     market,
     client,
@@ -66,7 +67,7 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
     collateralBalance,
     solBalance,
     clusterConfig,
-    nowSecs,
+    nowSecs: nowSecsProp,
     viewMode,
     userHolding = null,
     userTrades = [],
@@ -94,6 +95,8 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
     txSig: string;
   } | null>(null);
 
+  const liveNow = useLiveClockSecs(!market.state.resolved);
+  const nowSecs = nowSecsProp !== undefined && market.state.resolved ? nowSecsProp : liveNow;
   const spec = market.oracleSpec;
   const liveFeed = useAssetLiveFeed(spec?.asset ?? "SOL", market.spotPrice);
   const liveSpotPrice = spec ? liveFeed.latestPrice ?? market.spotPrice : market.spotPrice;
@@ -425,4 +428,4 @@ export function FeaturedRoundCard(props: FeaturedRoundCardProps) {
       )}
     </div>
   );
-}
+});

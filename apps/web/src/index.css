@@ -6,6 +6,10 @@
     color-scheme: dark;
   }
 
+  html {
+    scroll-behavior: smooth;
+  }
+
   :root[data-theme="light"] {
     color-scheme: light;
   }
@@ -343,6 +347,49 @@
   animation: ppTickPop 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Smooth GPU-composited card hover & viewport paint skipping */
+.pp-card-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 255px;
+}
+
+.pp-card-interactive {
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+@keyframes ppShimmer {
+  0% {
+    background-position: -220% 0;
+  }
+  100% {
+    background-position: 220% 0;
+  }
+}
+
+.pp-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(24, 27, 38, 0.65) 20%,
+    rgba(44, 52, 72, 0.72) 50%,
+    rgba(24, 27, 38, 0.65) 80%
+  );
+  background-size: 220% 100%;
+  animation: ppShimmer 1.45s linear infinite;
+}
+
+:root[data-theme="light"] .pp-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.7) 20%,
+    rgba(241, 245, 249, 0.95) 50%,
+    rgba(226, 232, 240, 0.7) 80%
+  );
+  background-size: 220% 100%;
+}
+
 /* Custom slim scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
@@ -589,7 +636,8 @@
   .pp-confetti-dot,
   .pp-tour-ring,
   .pp-sonar-dot,
-  .pp-tick-pop {
+  .pp-tick-pop,
+  .pp-skeleton {
     animation: none !important;
   }
 }

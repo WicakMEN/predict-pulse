@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Eye, Radio, X } from "lucide-react";
 import {
   ORACLE_ASSET_LIST,
   ORACLE_FEEDS,
   type OracleConsensusResult,
+  type OracleFeedConfig,
   type PulseAssetSymbol,
 } from "@predict-pulse/shared";
+import { useAssetLiveFeed } from "../lib/live-price-feed";
 
 interface OracleTickerStripProps {
   prices: Record<PulseAssetSymbol, OracleConsensusResult> | null;
-  fastPrices?: Partial<Record<PulseAssetSymbol, number>>;
   selectedAsset: PulseAssetSymbol | "ALL";
   onSelectAsset: (asset: PulseAssetSymbol | "ALL") => void;
 }
@@ -23,9 +24,94 @@ export function formatUsd(sym: PulseAssetSymbol, price: number): string {
   })}`;
 }
 
-export function OracleTickerStrip({
+const TickerAssetCard = memo(function TickerAssetCard({
+  feed,
+  consensus,
+  isSelected,
+  onSelect,
+  onInspect,
+}: {
+  feed: OracleFeedConfig;
+  consensus?: OracleConsensusResult;
+  isSelected: boolean;
+  onSelect: () => void;
+  onInspect: () => void;
+}) {
+  const live = useAssetLiveFeed(feed.symbol, consensus?.consensusPrice ?? null);
+  const displayPrice = live.latestPrice ?? consensus?.consensusPrice ?? null;
+  const isUp = live.direction === "up";
+  const isDown = live.direction === "down";
+
+  return (
+    <div
+      className={`pp-card-interactive group flex min-w-0 items-center justify-between gap-1 overflow-hidden rounded-xl border px-2 py-2 sm:px-3 ${
+        isSelected
+          ? "border-emerald-400/50 bg-emerald-500/10"
+          : "border-white/[0.07] bg-[#111218]/90 hover:border-white/[0.16]"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex min-w-0 flex-1 items-center gap-2 text-left sm:gap-2.5"
+      >
+        <span
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-zinc-950 sm:h-7 sm:w-7 sm:text-xs"
+          style={{ backgroundColor: feed.accentColor }}
+        >
+          {feed.symbol[0]}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <span className="truncate text-[11px] font-semibold text-white sm:text-xs">
+              {feed.pair}
+            </span>
+            {consensus?.quorumMet ? (
+              <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-medium text-emerald-300 sm:px-1.5 sm:text-[10px]">
+                <Radio className="h-2.5 w-2.5 shrink-0" />
+                {consensus.activeSources.length}
+                <span className="hidden sm:inline">feeds</span>
+              </span>
+            ) : (
+              <span className="shrink-0 whitespace-nowrap text-[9px] text-amber-300 sm:text-[10px]">
+                syncing
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-mono text-xs font-semibold text-zinc-100 tabular-nums sm:text-sm">
+              {displayPrice !== null ? formatUsd(feed.symbol, displayPrice) : "—"}
+            </span>
+            {(isUp || isDown) && Math.abs(live.delta) > 0 && (
+              <span
+                key={live.updatedAtMs}
+                className={`pp-tick-pop shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
+                  isUp
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-rose-500/15 text-rose-300"
+                }`}
+              >
+                {isUp ? "▲" : "▼"}
+              </span>
+            )}
+          </div>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        onClick={onInspect}
+        className="shrink-0 rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-cyan-300 sm:p-1.5"
+        title={`Inspect ${feed.symbol} multi-oracle feeds`}
+      >
+        <Eye className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+});
+
+export const OracleTickerStrip = memo(function OracleTickerStrip({
   prices,
-  fastPrices,
   selectedAsset,
   onSelectAsset,
 }: OracleTickerStripProps) {
@@ -52,63 +138,14 @@ export function OracleTickerStrip({
             const consensus = prices?.[feed.symbol];
             const isSelected = selectedAsset === feed.symbol;
             return (
-              <div
+              <TickerAssetCard
                 key={feed.symbol}
-                className={`group flex min-w-0 items-center justify-between gap-1 overflow-hidden rounded-xl border px-2 py-2 transition-all sm:px-3 ${
-                  isSelected
-                    ? "border-emerald-400/50 bg-emerald-500/10"
-                    : "border-white/[0.07] bg-[#111218]/90 hover:border-white/[0.15]"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSelectAsset(isSelected ? "ALL" : feed.symbol)
-                  }
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left sm:gap-2.5"
-                >
-                  <span
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-zinc-950 sm:h-7 sm:w-7 sm:text-xs"
-                    style={{ backgroundColor: feed.accentColor }}
-                  >
-                    {feed.symbol[0]}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1 sm:gap-1.5">
-                      <span className="truncate text-[11px] font-semibold text-white sm:text-xs">
-                        {feed.pair}
-                      </span>
-                      {consensus?.quorumMet ? (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-medium text-emerald-300 sm:px-1.5 sm:text-[10px]">
-                          <Radio className="h-2.5 w-2.5 shrink-0" />
-                          {consensus.activeSources.length}
-                          <span className="hidden sm:inline">feeds</span>
-                        </span>
-                      ) : (
-                        <span className="shrink-0 whitespace-nowrap text-[9px] text-amber-300 sm:text-[10px]">
-                          syncing
-                        </span>
-                      )}
-                    </div>
-                    <div className="truncate font-mono text-xs font-semibold text-zinc-100 tabular-nums sm:text-sm">
-                      {fastPrices?.[feed.symbol]
-                        ? formatUsd(feed.symbol, fastPrices[feed.symbol]!)
-                        : consensus
-                          ? formatUsd(feed.symbol, consensus.consensusPrice)
-                          : "—"}
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setInspectAsset(feed.symbol)}
-                  className="shrink-0 rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-cyan-300 sm:p-1.5"
-                  title={`Inspect ${feed.symbol} multi-oracle feeds`}
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                </button>
-              </div>
+                feed={feed}
+                consensus={consensus}
+                isSelected={isSelected}
+                onSelect={() => onSelectAsset(isSelected ? "ALL" : feed.symbol)}
+                onInspect={() => setInspectAsset(feed.symbol)}
+              />
             );
           })}
         </div>
@@ -235,4 +272,4 @@ export function OracleTickerStrip({
       )}
     </>
   );
-}
+});

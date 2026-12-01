@@ -32,10 +32,10 @@ const LIGHT_PALETTE = [
 ];
 
 /**
- * Interactive cursor-reactive layer:
- * 1. Smooth GPU-lerped ambient halo following the pointer.
- * 2. Lightweight canvas stardust particles spawned along cursor motion.
- * 3. Updates `--spot-x` / `--spot-y` on hovered `.pp-spotlight` cards with zero React re-renders.
+ * Demand-driven GPU cursor layer:
+ * 1. Smoothly lerps ambient halo and draws lightweight stardust particles ONLY while moving/fading.
+ * 2. Sleeps completely (`0` rAF frames, `0` canvas clears) once pointer settles and particles fade.
+ * 3. Updates `.pp-spotlight` CSS vars inside rAF (never forcing sync layout on raw pointermove).
  */
 export function CursorEffectsLayer({ theme, enabled }: CursorEffectsLayerProps) {
   const haloRef = useRef<HTMLDivElement | null>(null);
@@ -49,47 +49,61 @@ export function CursorEffectsLayer({ theme, enabled }: CursorEffectsLayerProps) 
     const canvas = canvasRef.current;
     const halo = haloRef.current;
     if (!canvas || !halo) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let viewW = window.innerWidth;
+    let viewH = window.innerHeight;
+
     const resize = () => {
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
-      canvas.style.width = `${window.innerWidth}px`;
-      canvas.style.height = `${window.innerHeight}px`;
+      viewW = window.innerWidth;
+      viewH = window.innerHeight;
+      canvas.width = Math.floor(viewW * dpr);
+      canvas.height = Math.floor(viewH * dpr);
+      canvas.style.width = `${viewW}px`;
+      canvas.style.height = `${viewH}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
 
-    let targetX = window.innerWidth * 0.5;
-    let targetY = window.innerHeight * 0.25;
+    let targetX = viewW * 0.5;
+    let targetY = viewH * 0.25;
     let currentX = targetX;
     let currentY = targetY;
     let lastSpawnX = targetX;
     let lastSpawnY = targetY;
     let visible = false;
+    let canvasDirty = false;
+    let pendingSpotCard: HTMLElement | null = null;
+    let spotDirty = false;
     let rafId = 0;
 
     const palette = theme === "light" ? LIGHT_PALETTE : DARK_PALETTE;
     const particles: TrailParticle[] = [];
 
+    const wake = () => {
+      if (!rafId && !document.hidden) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
     const spawnBurst = (x: number, y: number, dx: number, dy: number) => {
       const dist = Math.hypot(dx, dy);
-      if (dist < 10) return;
-      const count = dist > 42 ? 2 : 1;
+      if (dist < 14) return;
+      const count = dist > 48 ? 2 : 1;
       for (let i = 0; i < count; i++) {
-        if (particles.length >= 38) particles.shift();
-        const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 1.4;
-        const speed = 0.25 + Math.random() * 0.65;
+        if (particles.length >= 26) particles.shift();
+        const angle = Math.atan2(dy, dx) + (Math.random() - 0.5) * 1.3;
+        const speed = 0.22 + Math.random() * 0.55;
         particles.push({
-          x: x + (Math.random() - 0.5) * 6,
-          y: y + (Math.random() - 0.5) * 6,
-          vx: Math.cos(angle) * speed * 0.35 + (Math.random() - 0.5) * 0.3,
-          vy: -0.35 - Math.random() * 0.45,
+          x: x + (Math.random() - 0.5) * 5,
+          y: y + (Math.random() - 0.5) * 5,
+          vx: Math.cos(angle) * speed * 0.32 + (Math.random() - 0.5) * 0.25,
+          vy: -0.3 - Math.random() * 0.4,
           life: 1,
-          maxLife: 28 + Math.random() * 14,
-          size: 1.7 + Math.random() * 2.1,
+          maxLife: 24 + Math.random() * 12,
+          size: 1.5 + Math.random() * 1.9,
           color: palette[Math.floor(Math.random() * palette.length)],
         });
       }
@@ -105,74 +119,98 @@ export function CursorEffectsLayer({ theme, enabled }: CursorEffectsLayerProps) 
       targetY = e.clientY;
       visible = true;
 
-      spawnBurst(e.clientX, e.clientY, e.clientX - lastSpawnX, e.clientY - lastSpawnY);
+      spawnBurst(targetX, targetY, targetX - lastSpawnX, targetY - lastSpawnY);
 
       if (e.target instanceof Element) {
         const card = e.target.closest(".pp-spotlight");
-        if (card instanceof HTMLElement) {
-          const rect = card.getBoundingClientRect();
-          card.style.setProperty("--spot-x", `${e.clientX - rect.left}px`);
-          card.style.setProperty("--spot-y", `${e.clientY - rect.top}px`);
-        }
+        pendingSpotCard = card instanceof HTMLElement ? card : null;
+        spotDirty = pendingSpotCard !== null;
+      } else {
+        pendingSpotCard = null;
+        spotDirty = false;
       }
+      wake();
     };
 
     const onPointerLeave = () => {
       visible = false;
+      pendingSpotCard = null;
+      spotDirty = false;
       halo.style.opacity = "0";
     };
 
     const tick = () => {
-      currentX += (targetX - currentX) * 0.14;
-      currentY += (targetY - currentY) * 0.14;
+      rafId = 0;
+      const dx = targetX - currentX;
+      const dy = targetY - currentY;
+      const moving = Math.hypot(dx, dy) > 0.35;
+
+      if (moving) {
+        currentX += dx * 0.16;
+        currentY += dy * 0.16;
+      } else {
+        currentX = targetX;
+        currentY = targetY;
+      }
 
       if (visible) {
-        halo.style.opacity = theme === "light" ? "0.7" : "0.95";
-        halo.style.transform = `translate3d(${currentX - 270}px, ${currentY - 270}px, 0)`;
+        halo.style.opacity = theme === "light" ? "0.65" : "0.9";
+        halo.style.transform = `translate3d(${(currentX - 270).toFixed(1)}px, ${(currentY - 270).toFixed(1)}px, 0)`;
       }
 
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-      for (let i = particles.length - 1; i >= 0; i--) {
-        const p = particles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.life -= 1 / p.maxLife;
-        if (p.life <= 0) {
-          particles.splice(i, 1);
-          continue;
+      if (spotDirty && pendingSpotCard) {
+        const rect = pendingSpotCard.getBoundingClientRect();
+        pendingSpotCard.style.setProperty("--spot-x", `${(targetX - rect.left).toFixed(1)}px`);
+        pendingSpotCard.style.setProperty("--spot-y", `${(targetY - rect.top).toFixed(1)}px`);
+        spotDirty = false;
+      }
+
+      if (particles.length > 0 || canvasDirty) {
+        ctx.clearRect(0, 0, viewW, viewH);
+        canvasDirty = particles.length > 0;
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.life -= 1 / p.maxLife;
+          if (p.life <= 0) {
+            particles.splice(i, 1);
+            continue;
+          }
+          const alpha = p.life * (theme === "light" ? 0.5 : 0.68);
+          const radius = p.size * (0.4 + p.life * 0.6);
+
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, radius * 2, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${p.color}, ${(alpha * 0.2).toFixed(3)})`;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${p.color}, ${alpha.toFixed(3)})`;
+          ctx.fill();
         }
-        const alpha = p.life * (theme === "light" ? 0.55 : 0.72);
-        const radius = p.size * (0.4 + p.life * 0.6);
-
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, radius * 2.1, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${p.color}, ${alpha * 0.22})`;
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${p.color}, ${alpha})`;
-        ctx.fill();
       }
 
-      if (!document.hidden) {
+      // Only continue scheduling frames while motion or particle fade is active
+      if (!document.hidden && (moving || particles.length > 0 || canvasDirty)) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
 
     const onVisibilityChange = () => {
-      if (!document.hidden) {
-        rafId = window.requestAnimationFrame(tick);
-      } else if (rafId) {
+      if (document.hidden && rafId) {
         window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      } else if (!document.hidden && particles.length > 0) {
+        wake();
       }
     };
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("mouseleave", onPointerLeave);
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", resize, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
-    rafId = window.requestAnimationFrame(tick);
 
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
@@ -180,7 +218,7 @@ export function CursorEffectsLayer({ theme, enabled }: CursorEffectsLayerProps) 
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       if (rafId) window.cancelAnimationFrame(rafId);
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      ctx.clearRect(0, 0, viewW, viewH);
     };
   }, [enabled, theme]);
 
@@ -188,8 +226,8 @@ export function CursorEffectsLayer({ theme, enabled }: CursorEffectsLayerProps) 
 
   const haloBackground =
     theme === "light"
-      ? "radial-gradient(circle, rgba(16,185,129,0.16) 0%, rgba(14,165,233,0.12) 38%, rgba(139,92,246,0.06) 62%, transparent 74%)"
-      : "radial-gradient(circle, rgba(16,185,129,0.14) 0%, rgba(56,189,248,0.11) 36%, rgba(139,92,246,0.08) 60%, transparent 74%)";
+      ? "radial-gradient(circle, rgba(16,185,129,0.15) 0%, rgba(14,165,233,0.11) 38%, rgba(139,92,246,0.05) 62%, transparent 74%)"
+      : "radial-gradient(circle, rgba(16,185,129,0.13) 0%, rgba(56,189,248,0.1) 36%, rgba(139,92,246,0.07) 60%, transparent 74%)";
 
   return (
     <>

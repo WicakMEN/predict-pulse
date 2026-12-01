@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ORACLE_FEEDS,
   evaluateOracleOutcome,
@@ -16,7 +16,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useAssetLiveFeed } from "../lib/live-price-feed";
+import { getAssetLiveSnapshot, useAssetLiveFeed } from "../lib/live-price-feed";
 import {
   buildInteractiveChartGeometry,
   buildSparklineGeometry,
@@ -74,7 +74,7 @@ function formatShortTime(timeMs: number): string {
   });
 }
 
-export function LivePriceSparkline({
+export const LivePriceSparkline = memo(function LivePriceSparkline({
   asset,
   strike,
   operator = ">=",
@@ -97,6 +97,14 @@ export function LivePriceSparkline({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [hoveredMarker, setHoveredMarker] = useState<ChartPlottedMarker | null>(null);
   const dragRef = useRef<{ startX: number; startPan: number; moved: boolean } | null>(null);
+  const scrubRafRef = useRef<number>(0);
+
+  useEffect(
+    () => () => {
+      if (scrubRafRef.current) window.cancelAnimationFrame(scrubRafRef.current);
+    },
+    [],
+  );
 
   const aboveClipId = useId();
   const belowClipId = useId();
@@ -183,30 +191,38 @@ export function LivePriceSparkline({
       (effectiveWinner === "no" && heldNo >= 0.001));
 
   const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || geom.coords.length === 0) return;
+    const svgEl = e.currentTarget;
+    const clientX = e.clientX;
+    const buttons = e.buttons;
+    if (scrubRafRef.current) return;
 
-    if (dragRef.current && e.buttons === 1) {
-      const dx = e.clientX - dragRef.current.startX;
-      if (Math.abs(dx) > 4) {
-        dragRef.current.moved = true;
-        const panShift = (dx / rect.width) * 0.8;
-        setPanPct(Math.min(1, Math.max(0, dragRef.current.startPan + panShift)));
-      }
-      return;
-    }
+    scrubRafRef.current = window.requestAnimationFrame(() => {
+      scrubRafRef.current = 0;
+      const rect = svgEl.getBoundingClientRect();
+      if (rect.width <= 0 || geom.coords.length === 0) return;
 
-    const relX = ((e.clientX - rect.left) / rect.width) * svgWidth;
-    let bestIdx = 0;
-    let bestDist = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < geom.coords.length; i++) {
-      const d = Math.abs(geom.coords[i].x - relX);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
+      if (dragRef.current && buttons === 1) {
+        const dx = clientX - dragRef.current.startX;
+        if (Math.abs(dx) > 4) {
+          dragRef.current.moved = true;
+          const panShift = (dx / rect.width) * 0.8;
+          setPanPct(Math.min(1, Math.max(0, dragRef.current.startPan + panShift)));
+        }
+        return;
       }
-    }
-    setHoverIdx(bestIdx);
+
+      const relX = ((clientX - rect.left) / rect.width) * svgWidth;
+      let bestIdx = 0;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < geom.coords.length; i++) {
+        const d = Math.abs(geom.coords[i].x - relX);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      setHoverIdx((prev) => (prev === bestIdx ? prev : bestIdx));
+    });
   };
 
   const handleZoomIn = () => {
@@ -738,6 +754,13 @@ export function LivePriceSparkline({
                 const strikeLabel = pos.market?.oracleSpec
                   ? formatStrikeUsd(symAsset, pos.market.oracleSpec.strike)
                   : "";
+                const livePosSpot = pos.market?.oracleSpec
+                  ? getAssetLiveSnapshot(symAsset, pos.market.spotPrice).latestPrice
+                  : null;
+                const liveLeadingNow =
+                  pos.market && !pos.market.state.resolved && pos.market.oracleSpec && livePosSpot !== null
+                    ? evaluateOracleOutcome(pos.market.oracleSpec, livePosSpot) === pos.side
+                    : pos.leadingNow;
                 return (
                   <button
                     key={pos.id}
@@ -754,9 +777,9 @@ export function LivePriceSparkline({
                         ? "bg-amber-500/20 text-amber-200 ring-amber-400/45 hover:bg-amber-500/30"
                         : isCurrent
                           ? "bg-cyan-500/20 text-cyan-200 ring-cyan-400/50"
-                          : pos.leadingNow === true
+                          : liveLeadingNow === true
                             ? "bg-emerald-500/10 text-emerald-300 ring-emerald-400/25 hover:bg-emerald-500/20"
-                            : isLost || pos.leadingNow === false
+                            : isLost || liveLeadingNow === false
                               ? "bg-rose-500/10 text-rose-300 ring-rose-400/25 hover:bg-rose-500/20"
                               : "bg-zinc-900 text-zinc-300 ring-white/[0.1] hover:bg-zinc-800"
                     }`}
@@ -776,7 +799,7 @@ export function LivePriceSparkline({
                           ? "✅ Won"
                           : isLost
                             ? "✕ Lost"
-                            : pos.leadingNow === true
+                            : liveLeadingNow === true
                               ? "↗ Winning"
                               : "↘ Trailing"}
                     </span>
@@ -789,4 +812,4 @@ export function LivePriceSparkline({
       </div>
     </div>
   );
-}
+});
