@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import type { CommitmentVaultAccount, MarketAccount, PmAmmClient } from "@pm-amm/sdk";
 import type * as BurnerMod from "../lib/burner";
+import type * as CollateralTxMod from "../lib/collateral-tx";
 import type * as EnvMod from "../lib/env";
 import type * as MarketClientMod from "../lib/market-client";
 import type * as SharedMod from "@predict-pulse/shared";
@@ -448,4 +449,49 @@ test("fetchDirectChainBundle aligns includeAll=false market filter with PulseKee
   assert.equal(mainnetOverrideCfg.clusterConfig.isMainnet, true);
   assert.equal(mainnetOverrideCfg.clusterConfig.collateralSymbol, "USDC");
   assert.equal(mainnetOverrideCfg.clusterConfig.rpcUrl, "https://api.mainnet-beta.solana.com");
+});
+
+test("multi-collateral SOL mode computes spendable balance, wrap deficits, and 9dp floor", () => {
+  const {
+    SOL_GAS_RESERVE_SOL,
+    buildWsolWrapIxs,
+    computeSpendableCollateralBalance,
+  } = req("../lib/collateral-tx.ts") as typeof CollateralTxMod;
+
+  const owner = Keypair.generate().publicKey;
+  assert.equal(formatMicroFloor(123_456_789, 9), "0.123456789");
+  assert.equal(formatMicroFloor(1_500_000_000, 9), "1.5");
+
+  const spendable = computeSpendableCollateralBalance({
+    solBalance: 1.0,
+    splCollateralBalance: 0.2,
+    isNativeSol: true,
+  });
+  assert.ok(
+    spendable !== null && Math.abs(spendable - (1.0 - SOL_GAS_RESERVE_SOL + 0.2)) < 1e-9,
+  );
+  assert.equal(
+    computeSpendableCollateralBalance({
+      solBalance: 0.005,
+      splCollateralBalance: 0,
+      isNativeSol: true,
+    }),
+    0,
+  );
+
+  // Full wrap needed: CreateATA + SystemTransfer + SyncNative = 3 instructions
+  const fullWrap = buildWsolWrapIxs(owner, 100_000_000, 0);
+  assert.equal(fullWrap.length, 3);
+  // Already covered by existing wSOL: only Idempotent CreateATA = 1 instruction
+  const alreadyCovered = buildWsolWrapIxs(owner, 100_000_000, 200_000_000);
+  assert.equal(alreadyCovered.length, 1);
+
+  const solRuntime = loadWebRuntimeConfig({
+    env: { VITE_SOLANA_CLUSTER: "devnet" },
+    collateralKind: "sol",
+    location: { hostname: "localhost" },
+  });
+  assert.equal(solRuntime.clusterConfig.collateralSymbol, "SOL");
+  assert.equal(solRuntime.clusterConfig.collateralDecimals, 9);
+  assert.equal(solRuntime.clusterConfig.isNativeSolCollateral, true);
 });

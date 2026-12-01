@@ -1,5 +1,5 @@
 import type { CommitmentVaultAccount } from "@pm-amm/sdk";
-import { PROTOCOL_LIMITS } from "./config";
+import { PROTOCOL_LIMITS, WSOL_MINT_STR } from "./config";
 
 export type VaultPhase =
   | "committing"
@@ -35,16 +35,21 @@ function safeBnNumber(bn: { toString(): string }): number {
 export function vaultState(
   v: CommitmentVaultAccount,
   now = Math.floor(Date.now() / 1000),
+  decimals?: number,
 ): VaultState {
+  const effectiveDecimals =
+    decimals ?? (v.collateralMint.toBase58() === WSOL_MINT_STR ? 9 : 6);
+  const scale = 10 ** effectiveDecimals;
+
   const yesTotalMicro = safeBnNumber(v.yesTotal);
   const noTotalMicro = safeBnNumber(v.noTotal);
   const totalMicro = yesTotalMicro + noTotalMicro;
   const minTotalMicro = safeBnNumber(v.minTotal);
 
-  const yesTotalUsdc = yesTotalMicro / 1_000_000;
-  const noTotalUsdc = noTotalMicro / 1_000_000;
-  const totalUsdc = totalMicro / 1_000_000;
-  const minTotalUsdc = minTotalMicro / 1_000_000;
+  const yesTotalUsdc = yesTotalMicro / scale;
+  const noTotalUsdc = noTotalMicro / scale;
+  const totalUsdc = totalMicro / scale;
+  const minTotalUsdc = minTotalMicro / scale;
   const progressPct =
     minTotalMicro > 0 ? Math.min(100, (totalMicro / minTotalMicro) * 100) : 100;
 

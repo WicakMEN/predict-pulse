@@ -27,6 +27,7 @@ import {
   ORACLE_FEEDS,
   computeDigitalOptionBps,
   computeLpValueSummary,
+  formatCollateralAmount,
   formatCountdown,
   formatStrikeUsd,
   marketState,
@@ -35,6 +36,12 @@ import {
   quoteSwap,
   type ClusterConfig,
 } from "@predict-pulse/shared";
+import {
+  sendClaimWinningsWithCollateral,
+  sendDepositLiquidityWithCollateral,
+  sendRedeemPairWithCollateral,
+  sendSwapWithCollateral,
+} from "../lib/collateral-tx";
 import {
   fetchSingleMarketAccount,
   fetchUserMarketPosition,
@@ -124,6 +131,9 @@ export function TradeModal(props: TradeModalProps) {
 
   const nowSecs = useLiveClockSecs(!market.state.resolved);
   const isSimple = viewMode === "simple";
+  const isSolCollateral = clusterConfig.isNativeSolCollateral;
+  const colDecimals = clusterConfig.collateralDecimals;
+  const colScale = 10 ** colDecimals;
   const humanQuestion = formatHumanMarketQuestion(market.oracleSpec, market.name);
   const sideLabels = getOutcomeDirectionLabels(market.oracleSpec);
 
@@ -160,10 +170,10 @@ export function TradeModal(props: TradeModalProps) {
   const liveLZero = rawMarket ? i80f48ToNumber(rawMarket.lZero) : market.lZero;
   const liveTotalLpSharesNum = rawMarket
     ? i80f48ToNumber(rawMarket.totalLpShares)
-    : market.totalLpSharesUsdc * 1_000_000;
+    : market.totalLpSharesUsdc * colScale;
   const livePoolValueUsdc =
     liveState.lEff > 0 && !liveState.resolved
-      ? poolValue(liveState.price, liveState.lEff) / 1_000_000
+      ? poolValue(liveState.price, liveState.lEff) / colScale
       : 0;
 
   const secondsLeft = Math.max(0, liveEndTs - nowSecs);
@@ -198,16 +208,22 @@ export function TradeModal(props: TradeModalProps) {
         initialDirection !== "usdcToYes" &&
         initialDirection !== "usdcToNo"),
   );
-  const [amountStr, setAmountStr] = useState(initialAmountStr ?? "5");
+  const [amountStr, setAmountStr] = useState(
+    initialAmountStr ?? (isSolCollateral ? "0.1" : "5"),
+  );
   const [slippageBps, setSlippageBps] = useState(100);
-  const [lpDepositStr, setLpDepositStr] = useState("10");
-  const [redeemStr, setRedeemStr] = useState("1");
+  const [lpDepositStr, setLpDepositStr] = useState(isSolCollateral ? "0.2" : "10");
+  const [redeemStr, setRedeemStr] = useState(isSolCollateral ? "0.1" : "1");
 
   useEffect(() => {
     setDirection(initialDirection ?? "usdcToYes");
     if (initialAmountStr) {
       setAmountStr(initialAmountStr);
+    } else {
+      setAmountStr(isSolCollateral ? "0.1" : "5");
     }
+    setLpDepositStr(isSolCollateral ? "0.2" : "10");
+    setRedeemStr(isSolCollateral ? "0.1" : "1");
     setLastConfirmedShare(null);
     setShowAllDirections(
       viewMode === "pro" ||
@@ -215,17 +231,22 @@ export function TradeModal(props: TradeModalProps) {
           initialDirection !== "usdcToYes" &&
           initialDirection !== "usdcToNo"),
     );
-  }, [market.marketPda, initialDirection, initialAmountStr, viewMode]);
+  }, [market.marketPda, initialDirection, initialAmountStr, viewMode, isSolCollateral]);
 
   const reloadDetail = useCallback(async () => {
     const [acc, pos] = await Promise.all([
       fetchSingleMarketAccount(readClient, market.marketPda).catch(() => null),
       activePubkey
-        ? fetchUserMarketPosition(readClient, marketPk, new PublicKey(activePubkey)).catch(() => null)
+        ? fetchUserMarketPosition(
+            readClient,
+            marketPk,
+            new PublicKey(activePubkey),
+            colDecimals,
+          ).catch(() => null)
         : Promise.resolve(null),
     ]);
     return { acc, pos };
-  }, [readClient, market.marketPda, marketPk, activePubkey]);
+  }, [readClient, market.marketPda, marketPk, activePubkey, colDecimals]);
 
   useEffect(() => {
     let cancelled = false;
@@ -244,9 +265,9 @@ export function TradeModal(props: TradeModalProps) {
   const selectedSwapMeta =
     SWAP_OPTIONS.find((o) => o.dir === direction) ?? SWAP_OPTIONS[0];
 
-  const amountMicro = parseMicroUnits(amountStr, 6);
+  const amountMicro = parseMicroUnits(amountStr, colDecimals);
   const collateralMicro =
-    collateralBalance !== null ? Math.floor(Math.max(0, collateralBalance) * 1_000_000) : null;
+    collateralBalance !== null ? Math.floor(Math.max(0, collateralBalance) * colScale) : null;
   const swapExceedsBalance =
     selectedSwapMeta.inLabel === "USDC"
       ? collateralMicro !== null && amountMicro > collateralMicro
@@ -277,7 +298,7 @@ export function TradeModal(props: TradeModalProps) {
   const lpPreview = useMemo(() => {
     if (!Number.isFinite(lpAmountNum) || lpAmountNum <= 0) return null;
     const sim = simulateLpDeposit(
-      lpAmountNum * 1_000_000,
+      lpAmountNum * colScale,
       liveState.price,
       liveState.lEff,
       liveTotalLpSharesNum,
@@ -286,10 +307,10 @@ export function TradeModal(props: TradeModalProps) {
     );
     return {
       poolSharePct: sim.poolSharePct,
-      newPoolValueUsdc: sim.newPoolValue / 1_000_000,
-      estDailyYieldUsdc: sim.estDailyYield / 1_000_000,
+      newPoolValueUsdc: sim.newPoolValue / colScale,
+      estDailyYieldUsdc: sim.estDailyYield / colScale,
     };
-  }, [lpAmountNum, liveState.price, liveState.lEff, liveTotalLpSharesNum, secondsLeft, liveLZero]);
+  }, [lpAmountNum, colScale, liveState.price, liveState.lEff, liveTotalLpSharesNum, secondsLeft, liveLZero]);
 
   const lpSummary = useMemo(() => {
     if (!rawMarket || !position) return null;
@@ -311,8 +332,9 @@ export function TradeModal(props: TradeModalProps) {
       reserveNoRaw: liveState.y,
       resolved: liveState.resolved,
       winner: liveState.winner,
+      decimals: colDecimals,
     });
-  }, [rawMarket, position, liveTotalLpSharesNum, liveState]);
+  }, [rawMarket, position, liveTotalLpSharesNum, liveState, colDecimals]);
 
   const pendingResYes = lpSummary?.pendingResYesUsdc ?? 0;
   const pendingResNo = lpSummary?.pendingResNoUsdc ?? 0;
@@ -354,16 +376,23 @@ export function TradeModal(props: TradeModalProps) {
     if (!quoteResult.quote || amountMicro <= 0) return;
     const minOut = minOutput(quoteResult.quote, slippageBps);
     const sig = await runTx(selectedSwapMeta.label, () =>
-      client!.send.swap(marketPk, direction, amountMicro, minOut),
+      sendSwapWithCollateral(
+        client!,
+        marketPk,
+        direction,
+        amountMicro,
+        minOut,
+        market.collateralMint,
+      ),
     );
     if (sig && (direction === "usdcToYes" || direction === "usdcToNo")) {
-      const stakeNum = amountMicro / 1_000_000;
-      const outNum = quoteResult.quote.out / 1_000_000;
+      const stakeNum = amountMicro / colScale;
+      const outNum = quoteResult.quote.out / colScale;
       setLastConfirmedShare({
         kind: "call",
         sideLabel: direction === "usdcToYes" ? sideLabels.yesAction : sideLabels.noAction,
-        amountUsdc: `${stakeNum.toFixed(2)} ${clusterConfig.collateralSymbol}`,
-        payoutUsdc: `${outNum.toFixed(2)} ${clusterConfig.collateralSymbol}`,
+        amountUsdc: `${formatCollateralAmount(stakeNum, colDecimals)} ${clusterConfig.collateralSymbol}`,
+        payoutUsdc: `${formatCollateralAmount(outNum, colDecimals)} ${clusterConfig.collateralSymbol}`,
         multiplier: stakeNum > 0 ? `${(outNum / stakeNum).toFixed(2)}x` : undefined,
         txSig: sig,
       });
@@ -386,7 +415,12 @@ export function TradeModal(props: TradeModalProps) {
   const handleDepositLp = async () => {
     if (!Number.isFinite(lpAmountNum) || lpAmountNum <= 0) return;
     await runTx("Deposit LP", () =>
-      client!.send.depositLiquidity(marketPk, lpAmountNum),
+      sendDepositLiquidityWithCollateral(
+        client!,
+        marketPk,
+        lpAmountNum,
+        market.collateralMint,
+      ),
     );
   };
 
@@ -404,24 +438,24 @@ export function TradeModal(props: TradeModalProps) {
   };
 
   const handleRedeemPair = async () => {
-    const micro = parseMicroUnits(redeemStr, 6);
+    const micro = parseMicroUnits(redeemStr, colDecimals);
     if (micro <= 0) return;
     await runTx("Redeem YES+NO Pair", () =>
-      client!.send.redeemPair(marketPk, micro),
+      sendRedeemPairWithCollateral(client!, marketPk, micro, market.collateralMint),
     );
   };
 
   const handleClaimWinnings = async () => {
     const claimedAmt = winningBal;
     const sig = await runTx("Claim Winnings", () =>
-      client!.send.claimWinnings(marketPk),
+      sendClaimWinningsWithCollateral(client!, marketPk, market.collateralMint),
     );
     if (sig && winner) {
       setLastConfirmedShare({
         kind: "win",
         sideLabel: winner.toUpperCase(),
-        amountUsdc: `${claimedAmt.toFixed(2)} ${winner.toUpperCase()}`,
-        payoutUsdc: `${claimedAmt.toFixed(2)} ${clusterConfig.collateralSymbol}`,
+        amountUsdc: `${formatCollateralAmount(claimedAmt, colDecimals)} ${winner.toUpperCase()}`,
+        payoutUsdc: `${formatCollateralAmount(claimedAmt, colDecimals)} ${clusterConfig.collateralSymbol}`,
         txSig: sig,
       });
       onTradeRecorded?.({
@@ -466,7 +500,7 @@ export function TradeModal(props: TradeModalProps) {
   const maxRedeemableRaw = position
     ? Math.min(position.yesBalanceRaw, position.noBalanceRaw)
     : 0;
-  const redeemMicro = parseMicroUnits(redeemStr, 6);
+  const redeemMicro = parseMicroUnits(redeemStr, colDecimals);
   const winningBal =
     position && winner ? (winner === "yes" ? position.yesBalance : position.noBalance) : 0;
   const missingSolForFees =
@@ -515,7 +549,10 @@ export function TradeModal(props: TradeModalProps) {
             <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
               <span>YES {yesPct.toFixed(1)}%</span>
               <span>NO {(100 - yesPct).toFixed(1)}%</span>
-              <span>TVL {livePoolValueUsdc.toFixed(2)} {clusterConfig.collateralSymbol}</span>
+              <span>
+                TVL {formatCollateralAmount(livePoolValueUsdc, colDecimals)}{" "}
+                {clusterConfig.collateralSymbol}
+              </span>
               <a
                 href={market.solscanUrl}
                 target="_blank"
@@ -613,7 +650,9 @@ export function TradeModal(props: TradeModalProps) {
                 <span className="uppercase">Available</span> {clusterConfig.collateralSymbol}
               </div>
               <div className="font-mono font-semibold text-white">
-                {collateralBalance !== null ? collateralBalance.toFixed(2) : "—"}
+                {collateralBalance !== null
+                  ? formatCollateralAmount(collateralBalance, colDecimals)
+                  : "—"}
               </div>
             </div>
           </div>
@@ -823,11 +862,23 @@ export function TradeModal(props: TradeModalProps) {
                     ? clusterConfig.collateralSymbol
                     : selectedSwapMeta.inLabel}
                   )
+                  {isSolCollateral && (
+                    <span className="ml-1.5 text-[10px] text-cyan-300">
+                      • Auto-wraps SOL ↔ wSOL
+                    </span>
+                  )}
                 </span>
                 <div className="flex gap-1.5">
                   {(selectedSwapMeta.inLabel === "USDC"
-                    ? ["1", "5", "10", "25", ...(collateralMicro ? ["MAX"] : [])]
-                    : ["1", "5", "MAX"]
+                    ? [
+                        ...(isSolCollateral
+                          ? ["0.05", "0.1", "0.25", "0.5"]
+                          : ["1", "5", "10", "25"]),
+                        ...(collateralMicro ? ["MAX"] : []),
+                      ]
+                    : isSolCollateral
+                      ? ["0.05", "0.25", "MAX"]
+                      : ["1", "5", "MAX"]
                   ).map((preset) => (
                     <button
                       key={preset}
@@ -835,13 +886,13 @@ export function TradeModal(props: TradeModalProps) {
                       onClick={() => {
                         if (preset === "MAX") {
                           if (selectedSwapMeta.inLabel === "USDC" && collateralMicro !== null) {
-                            setAmountStr(formatMicroFloor(collateralMicro));
+                            setAmountStr(formatMicroFloor(collateralMicro, colDecimals));
                           } else if (position) {
                             const maxRaw =
                               selectedSwapMeta.inLabel === "YES"
                                 ? position.yesBalanceRaw
                                 : position.noBalanceRaw;
-                            setAmountStr(formatMicroFloor(maxRaw));
+                            setAmountStr(formatMicroFloor(maxRaw, colDecimals));
                           }
                         } else {
                           setAmountStr(preset);
@@ -899,7 +950,7 @@ export function TradeModal(props: TradeModalProps) {
                   <div className="flex justify-between">
                     <span className="text-slate-400">Estimated Output</span>
                     <span className="font-mono font-bold text-emerald-300">
-                      {(quoteResult.quote.out / 1_000_000).toFixed(4)}{" "}
+                      {(quoteResult.quote.out / colScale).toFixed(4)}{" "}
                       {selectedSwapMeta.outLabel === "USDC"
                         ? clusterConfig.collateralSymbol
                         : selectedSwapMeta.outLabel}
@@ -913,7 +964,9 @@ export function TradeModal(props: TradeModalProps) {
                           <div className="flex justify-between">
                             <span className="text-slate-400">Effective Entry Price</span>
                             <span className="font-mono text-slate-200">
-                              ${(amountMicro / quoteResult.quote.out).toFixed(4)} /{" "}
+                              {isSolCollateral ? "" : "$"}
+                              {(amountMicro / quoteResult.quote.out).toFixed(4)}
+                              {isSolCollateral ? " SOL" : ""} /{" "}
                               {selectedSwapMeta.outLabel}
                             </span>
                           </div>
@@ -926,7 +979,7 @@ export function TradeModal(props: TradeModalProps) {
                                 roiPct >= 0 ? "text-cyan-300" : "text-amber-300"
                               }`}
                             >
-                              {(quoteResult.quote.out / 1_000_000).toFixed(2)}{" "}
+                              {formatCollateralAmount(quoteResult.quote.out / colScale, colDecimals)}{" "}
                               {clusterConfig.collateralSymbol} (
                               {roiPct >= 0 ? "+" : ""}
                               {roiPct.toFixed(1)}%)
@@ -940,24 +993,26 @@ export function TradeModal(props: TradeModalProps) {
                       <div className="flex justify-between">
                         <span className="text-slate-400">Effective Exit Price</span>
                         <span className="font-mono text-slate-200">
-                          ${(quoteResult.quote.out / amountMicro).toFixed(4)} /{" "}
+                          {isSolCollateral ? "" : "$"}
+                          {(quoteResult.quote.out / amountMicro).toFixed(4)}
+                          {isSolCollateral ? " SOL" : ""} /{" "}
                           {selectedSwapMeta.inLabel}
                         </span>
                       </div>
                     )}
                   <div className="flex justify-between">
                     <span className="text-slate-400">
-                      Protocol Fee (2% USDC leg, 0% YES↔NO)
+                      Protocol Fee (2% {clusterConfig.collateralSymbol} leg, 0% YES↔NO)
                     </span>
                     <span className="font-mono text-slate-300">
-                      {(quoteResult.quote.fee / 1_000_000).toFixed(4)}{" "}
+                      {(quoteResult.quote.fee / colScale).toFixed(4)}{" "}
                       {clusterConfig.collateralSymbol}
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Min Received</span>
                     <span className="font-mono text-slate-300">
-                      {(minOutput(quoteResult.quote, slippageBps) / 1_000_000).toFixed(4)}
+                      {(minOutput(quoteResult.quote, slippageBps) / colScale).toFixed(4)}
                     </span>
                   </div>
                   {swapExceedsBalance && (
@@ -1297,10 +1352,10 @@ export function TradeModal(props: TradeModalProps) {
                 {position && maxRedeemableRaw > 0 && (
                   <button
                     type="button"
-                    onClick={() => setRedeemStr(formatMicroFloor(maxRedeemableRaw))}
+                    onClick={() => setRedeemStr(formatMicroFloor(maxRedeemableRaw, colDecimals))}
                     className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300 hover:bg-slate-700"
                   >
-                    MAX ({formatMicroFloor(maxRedeemableRaw)})
+                    MAX ({formatMicroFloor(maxRedeemableRaw, colDecimals)})
                   </button>
                 )}
               </div>
@@ -1332,7 +1387,7 @@ export function TradeModal(props: TradeModalProps) {
                 <div className="mt-1.5 text-[11px] text-slate-400">
                   {maxRedeemableRaw === 0
                     ? "You hold 0 redeemable YES+NO pairs in this market."
-                    : `Exceeds your ${formatMicroFloor(maxRedeemableRaw)} redeemable YES+NO pairs.`}
+                    : `Exceeds your ${formatMicroFloor(maxRedeemableRaw, colDecimals)} redeemable YES+NO pairs.`}
                 </div>
               )}
             </div>

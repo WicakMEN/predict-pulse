@@ -12,11 +12,16 @@ import {
 import {
   ORACLE_FEEDS,
   deriveVaultTiming,
+  formatCollateralAmount,
   formatCountdown,
   formatStrikeUsd,
   type ClusterConfig,
   type VaultPhase,
 } from "@predict-pulse/shared";
+import {
+  sendRefundCommitWithCollateral,
+  sendVaultCommitWithCollateral,
+} from "../lib/collateral-tx";
 import {
   fetchUserVaultPositionsBatch,
   formatOnChainError,
@@ -66,6 +71,9 @@ export function VaultList(props: VaultListProps) {
     onNotify,
   } = props;
   const nowSecs = useLiveClockSecs(true);
+  const isSolCollateral = clusterConfig.isNativeSolCollateral;
+  const colDecimals = clusterConfig.collateralDecimals;
+  const minCommit = isSolCollateral ? 0.01 : 1;
 
   const [commitAmounts, setCommitAmounts] = useState<Record<string, string>>({});
   const [positions, setPositions] = useState<Record<string, UserVaultPosition | null>>({});
@@ -82,6 +90,7 @@ export function VaultList(props: VaultListProps) {
       readClient,
       vaults.slice(0, 50).map((v) => v.vaultPda),
       owner,
+      colDecimals,
     )
       .then((map) => {
         if (!cancelled) setPositions(map);
@@ -92,7 +101,7 @@ export function VaultList(props: VaultListProps) {
     return () => {
       cancelled = true;
     };
-  }, [activePubkey, vaults, readClient]);
+  }, [activePubkey, vaults, readClient, colDecimals]);
 
   const execAction = async (
     key: string,
@@ -167,7 +176,8 @@ export function VaultList(props: VaultListProps) {
       )}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {vaults.map((v) => {
-          const commitAmountStr = commitAmounts[v.vaultPda] ?? "5";
+          const commitAmountStr =
+            commitAmounts[v.vaultPda] ?? (isSolCollateral ? "0.1" : "5");
           const commitAmount = Number(commitAmountStr);
           const pos = positions[v.vaultPda] ?? null;
           const liveTiming = deriveVaultTiming(v.state, nowSecs);
@@ -229,7 +239,8 @@ export function VaultList(props: VaultListProps) {
                   <span className="text-slate-400">
                     Committed{" "}
                     <strong className="text-white">
-                      {v.state.totalUsdc.toFixed(2)} / {v.state.minTotalUsdc.toFixed(2)}{" "}
+                      {formatCollateralAmount(v.state.totalUsdc, colDecimals)} /{" "}
+                      {formatCollateralAmount(v.state.minTotalUsdc, colDecimals)}{" "}
                       {clusterConfig.collateralSymbol}
                     </strong>
                   </span>
@@ -245,7 +256,8 @@ export function VaultList(props: VaultListProps) {
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
                   <span>
-                    YES: {v.state.yesTotalUsdc.toFixed(2)} ({yesCommitPct.toFixed(1)}%)
+                    YES: {formatCollateralAmount(v.state.yesTotalUsdc, colDecimals)} (
+                    {yesCommitPct.toFixed(1)}%)
                   </span>
                   {spec && v.spotPrice && (
                     <span className="font-mono text-slate-300">
@@ -253,16 +265,19 @@ export function VaultList(props: VaultListProps) {
                     </span>
                   )}
                   <span>
-                    NO: {v.state.noTotalUsdc.toFixed(2)} ({(100 - yesCommitPct).toFixed(1)}%)
+                    NO: {formatCollateralAmount(v.state.noTotalUsdc, colDecimals)} (
+                    {(100 - yesCommitPct).toFixed(1)}%)
                   </span>
                 </div>
               </div>
 
               {pos && pos.totalUsdc > 0 && (
                 <div className="mb-3 rounded-lg border border-cyan-500/20 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-200 tabular-nums">
-                  Your Commit: <strong>{pos.totalUsdc.toFixed(2)}</strong>{" "}
-                  {clusterConfig.collateralSymbol} (YES {pos.yesAmountUsdc.toFixed(2)} / NO{" "}
-                  {pos.noAmountUsdc.toFixed(2)}) •{" "}
+                  Your Commit:{" "}
+                  <strong>{formatCollateralAmount(pos.totalUsdc, colDecimals)}</strong>{" "}
+                  {clusterConfig.collateralSymbol} (YES{" "}
+                  {formatCollateralAmount(pos.yesAmountUsdc, colDecimals)} / NO{" "}
+                  {formatCollateralAmount(pos.noAmountUsdc, colDecimals)}) •{" "}
                   {pos.claimed ? "LP Shares Claimed" : "Unclaimed"}
                 </div>
               )}
@@ -275,7 +290,7 @@ export function VaultList(props: VaultListProps) {
                   <div className="flex flex-wrap gap-2">
                     <input
                       type="number"
-                      min="1"
+                      min={minCommit}
                       step="any"
                       value={commitAmountStr}
                       onChange={(e) =>
@@ -293,15 +308,17 @@ export function VaultList(props: VaultListProps) {
                         !client ||
                         collateralMismatch ||
                         !Number.isFinite(commitAmount) ||
-                        commitAmount < 1 ||
+                        commitAmount < minCommit ||
                         (collateralBalance !== null && commitAmount > collateralBalance)
                       }
                       onClick={() =>
                         execAction(v.vaultPda, "Commit YES to Vault", () =>
-                          client!.send.vaultCommit(
+                          sendVaultCommitWithCollateral(
+                            client!,
                             new PublicKey(v.vaultPda),
                             "yes",
                             commitAmount,
+                            v.collateralMint,
                           ),
                         )
                       }
@@ -316,15 +333,17 @@ export function VaultList(props: VaultListProps) {
                         !client ||
                         collateralMismatch ||
                         !Number.isFinite(commitAmount) ||
-                        commitAmount < 1 ||
+                        commitAmount < minCommit ||
                         (collateralBalance !== null && commitAmount > collateralBalance)
                       }
                       onClick={() =>
                         execAction(v.vaultPda, "Commit NO to Vault", () =>
-                          client!.send.vaultCommit(
+                          sendVaultCommitWithCollateral(
+                            client!,
                             new PublicKey(v.vaultPda),
                             "no",
                             commitAmount,
+                            v.collateralMint,
                           ),
                         )
                       }
@@ -337,7 +356,8 @@ export function VaultList(props: VaultListProps) {
                     Number.isFinite(commitAmount) &&
                     commitAmount > collateralBalance && (
                       <div className="text-[11px] text-rose-300">
-                        Commit exceeds your available {collateralBalance.toFixed(2)}{" "}
+                        Commit exceeds your available{" "}
+                        {formatCollateralAmount(collateralBalance, colDecimals)}{" "}
                         {clusterConfig.collateralSymbol}.
                       </div>
                     )}
@@ -398,13 +418,18 @@ export function VaultList(props: VaultListProps) {
                   disabled={busyKey === v.vaultPda || !client || collateralMismatch}
                   onClick={() =>
                     execAction(v.vaultPda, "Refund Vault Commit", () =>
-                      client!.send.refundCommit(new PublicKey(v.vaultPda)),
+                      sendRefundCommitWithCollateral(
+                        client!,
+                        new PublicKey(v.vaultPda),
+                        v.collateralMint,
+                      ),
                     )
                   }
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/20 disabled:opacity-40"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Refund 1:1 Commit ({pos.totalUsdc.toFixed(2)} {clusterConfig.collateralSymbol})
+                  Refund 1:1 Commit ({formatCollateralAmount(pos.totalUsdc, colDecimals)}{" "}
+                  {clusterConfig.collateralSymbol})
                 </button>
               )}
 

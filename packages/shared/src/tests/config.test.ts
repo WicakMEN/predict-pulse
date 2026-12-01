@@ -4,7 +4,9 @@ import {
   DEVNET_USDC_MINT_STR,
   MAINNET_USDC_MINT_STR,
   PM_AMM_PROGRAM_ID_STR,
+  WSOL_MINT_STR,
   decodeUtf8Bytes,
+  formatCollateralAmount,
   maskRpcUrl,
   normalizeCluster,
   resolveClusterConfig,
@@ -65,4 +67,23 @@ test("safeMarketDurationSecs buffers near-minimum durations against clock drift"
   assert.equal(safeMarketDurationSecs(300), 325);
   assert.equal(safeMarketDurationSecs(310), 325);
   assert.equal(safeMarketDurationSecs(900), 900);
+});
+
+test("resolveClusterConfig supports native SOL (wSOL) collateral with 9 decimals", () => {
+  const solDev = resolveClusterConfig({ cluster: "devnet", collateralKind: "sol" });
+  assert.equal(solDev.collateralMint.toBase58(), WSOL_MINT_STR);
+  assert.equal(solDev.collateralSymbol, "SOL");
+  assert.equal(solDev.collateralDecimals, 9);
+  assert.equal(solDev.collateralKind, "sol");
+  assert.equal(solDev.isNativeSolCollateral, true);
+
+  const solMain = resolveClusterConfig({ cluster: "mainnet-beta", collateralKind: "sol" });
+  assert.equal(solMain.collateralMint.toBase58(), WSOL_MINT_STR);
+  assert.equal(solMain.collateralSymbol, "SOL");
+  assert.equal(solMain.collateralDecimals, 9);
+
+  assert.equal(formatCollateralAmount(0.05, 9), "0.050");
+  assert.equal(formatCollateralAmount(0.005, 9), "0.0050");
+  assert.equal(formatCollateralAmount(12.345, 9), "12.35");
+  assert.equal(formatCollateralAmount(12.3, 6), "12.30");
 });

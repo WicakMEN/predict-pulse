@@ -1,10 +1,74 @@
 import { PublicKey } from "@solana/web3.js";
 
 export type SolanaCluster = "devnet" | "mainnet-beta";
+export type CollateralKind = "usdc" | "sol";
 
 export const PM_AMM_PROGRAM_ID_STR = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 export const DEVNET_USDC_MINT_STR = "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ";
 export const MAINNET_USDC_MINT_STR = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const WSOL_MINT_STR = "So11111111111111111111111111111111111111112";
+
+export interface CollateralDescriptor {
+  kind: CollateralKind;
+  mint: string;
+  symbol: string;
+  decimals: number;
+  scale: number;
+  isNativeSol: boolean;
+}
+
+export function normalizeCollateralKind(value?: string | null): CollateralKind {
+  const v = (value ?? "").trim().toLowerCase();
+  if (v === "sol" || v === "wsol" || v === WSOL_MINT_STR.toLowerCase()) {
+    return "sol";
+  }
+  return "usdc";
+}
+
+export function getCollateralMintForKind(
+  kind: CollateralKind,
+  cluster: SolanaCluster,
+): string {
+  if (kind === "sol") return WSOL_MINT_STR;
+  return cluster === "mainnet-beta" ? MAINNET_USDC_MINT_STR : DEVNET_USDC_MINT_STR;
+}
+
+export function getCollateralDescriptor(
+  mintStr: string,
+  cluster: SolanaCluster,
+): CollateralDescriptor {
+  const clean = mintStr.trim();
+  if (clean === WSOL_MINT_STR) {
+    return {
+      kind: "sol",
+      mint: WSOL_MINT_STR,
+      symbol: "SOL",
+      decimals: 9,
+      scale: 1_000_000_000,
+      isNativeSol: true,
+    };
+  }
+  return {
+    kind: "usdc",
+    mint: clean,
+    symbol: cluster === "mainnet-beta" ? "USDC" : "mUSDC",
+    decimals: 6,
+    scale: 1_000_000,
+    isNativeSol: false,
+  };
+}
+
+export function formatCollateralAmount(amount: number, decimals = 6): string {
+  if (!Number.isFinite(amount)) return decimals >= 9 ? "0.000" : "0.00";
+  if (decimals >= 9) {
+    const abs = Math.abs(amount);
+    if (abs === 0) return "0.00";
+    if (abs < 0.01) return amount.toFixed(4);
+    if (abs < 10) return amount.toFixed(3);
+    return amount.toFixed(2);
+  }
+  return amount.toFixed(2);
+}
 
 export const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
 export const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
@@ -47,6 +111,9 @@ export interface ClusterConfig {
   programId: PublicKey;
   collateralMint: PublicKey;
   collateralSymbol: string;
+  collateralDecimals: number;
+  collateralKind: CollateralKind;
+  isNativeSolCollateral: boolean;
   isMainnet: boolean;
 }
 
@@ -56,6 +123,7 @@ export interface ClusterConfigInput {
   mainnetPythRpcUrl?: string | null;
   programId?: string | null;
   collateralMint?: string | null;
+  collateralKind?: CollateralKind | null;
 }
 
 export function normalizeCluster(value?: string | null): SolanaCluster {
@@ -68,12 +136,14 @@ export function resolveClusterConfig(input: ClusterConfigInput = {}): ClusterCon
   const cluster = normalizeCluster(input.cluster);
   const isMainnet = cluster === "mainnet-beta";
   const defaultRpc = isMainnet ? DEFAULT_MAINNET_RPC : DEFAULT_DEVNET_RPC;
-  const defaultMint = isMainnet ? MAINNET_USDC_MINT_STR : DEVNET_USDC_MINT_STR;
+  const requestedKind = input.collateralKind ? normalizeCollateralKind(input.collateralKind) : "usdc";
+  const defaultMint = getCollateralMintForKind(requestedKind, cluster);
 
   const rpcUrl = (input.rpcUrl ?? "").trim() || defaultRpc;
   const mainnetPythRpcUrl = (input.mainnetPythRpcUrl ?? "").trim() || DEFAULT_MAINNET_RPC;
   const programIdStr = (input.programId ?? "").trim() || PM_AMM_PROGRAM_ID_STR;
   const mintStr = (input.collateralMint ?? "").trim() || defaultMint;
+  const desc = getCollateralDescriptor(mintStr, cluster);
 
   return {
     cluster,
@@ -81,7 +151,10 @@ export function resolveClusterConfig(input: ClusterConfigInput = {}): ClusterCon
     mainnetPythRpcUrl,
     programId: new PublicKey(programIdStr),
     collateralMint: new PublicKey(mintStr),
-    collateralSymbol: isMainnet ? "USDC" : "mUSDC",
+    collateralSymbol: desc.symbol,
+    collateralDecimals: desc.decimals,
+    collateralKind: desc.kind,
+    isNativeSolCollateral: desc.isNativeSol,
     isMainnet,
   };
 }

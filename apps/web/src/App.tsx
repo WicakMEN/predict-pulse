@@ -38,7 +38,13 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import type { OracleConsensusResult, PulseAssetSymbol } from "@predict-pulse/shared";
+import {
+  formatCollateralAmount,
+  resolveClusterConfig,
+  type CollateralKind,
+  type OracleConsensusResult,
+  type PulseAssetSymbol,
+} from "@predict-pulse/shared";
 import { ConfettiBurst } from "./components/ConfettiBurst";
 import { CursorEffectsLayer } from "./components/CursorEffectsLayer";
 import { FeaturedRoundCard } from "./components/FeaturedRoundCard";
@@ -50,10 +56,15 @@ import { useBurnerWallet } from "./hooks/useBurnerWallet";
 import { useCoarseClockSecs } from "./hooks/useClock";
 import { fundBurner, getBurnerBalances, type BurnerBalances } from "./lib/burner";
 import {
+  computeSpendableCollateralBalance,
+  sendClaimWinningsWithCollateral,
+} from "./lib/collateral-tx";
+import {
   getSavedRpcOverride,
   isValidHttpUrl,
   loadWebRuntimeConfig,
   setSavedClusterOverride,
+  setSavedCollateralKind,
   setSavedRpcOverride,
   type WebRuntimeConfig,
 } from "./lib/env";
@@ -213,7 +224,29 @@ class TerminalErrorBoundary extends Component<
 const MARKET_PAGE_SIZE = 12;
 
 function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
-  const { clusterConfig, resolverUrl } = runtime;
+  const { resolverUrl } = runtime;
+  const [collateralKind, setCollateralKind] = useState<CollateralKind>(
+    () => runtime.clusterConfig.collateralKind,
+  );
+  const clusterConfig = useMemo(() => {
+    if (collateralKind === runtime.clusterConfig.collateralKind) {
+      return runtime.clusterConfig;
+    }
+    return resolveClusterConfig({
+      cluster: runtime.clusterConfig.cluster,
+      rpcUrl: runtime.clusterConfig.rpcUrl,
+      mainnetPythRpcUrl: runtime.clusterConfig.mainnetPythRpcUrl,
+      programId: runtime.clusterConfig.programId.toBase58(),
+      collateralKind,
+    });
+  }, [runtime.clusterConfig, collateralKind]);
+
+  const handleCollateralKindChange = useCallback((kind: CollateralKind) => {
+    setSavedCollateralKind(kind);
+    setCollateralKind(kind);
+    setPinnedFeaturedPda(null);
+  }, []);
+
   const { connection } = useConnection();
   const anchorWallet = useAnchorWallet();
   const { setVisible: setWalletModalVisible } = useWalletModal();
@@ -344,6 +377,11 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
   const activeClient = effectiveMode === "burner" ? burner.client : adapterClient;
   const activeBalances =
     effectiveMode === "burner" ? burner.balances : adapterBalances;
+  const spendableCollateralBalance = computeSpendableCollateralBalance({
+    solBalance: activeBalances?.sol ?? null,
+    splCollateralBalance: activeBalances?.usdc ?? null,
+    isNativeSol: clusterConfig.isNativeSolCollateral,
+  });
   const activePubkey =
     effectiveMode === "burner"
       ? burner.publicKey?.toBase58() ?? null
@@ -403,7 +441,11 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         Boolean(resolverUrl) &&
         (forceRefresh || Date.now() >= resolverBackoffUntilRef.current);
       const resolverOut = probeResolver
-        ? await fetchResolverBundle(resolverUrl, scope)
+        ? await fetchResolverBundle(
+            resolverUrl,
+            scope,
+            clusterConfig.collateralMint.toBase58(),
+          )
         : null;
       if (seq !== fetchSeqRef.current) return;
 
@@ -600,8 +642,10 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
       }
       setClaimingPda(win.market.marketPda);
       try {
-        const sig = await activeClient.send.claimWinnings(
+        const sig = await sendClaimWinningsWithCollateral(
+          activeClient,
           new PublicKey(win.market.marketPda),
+          win.market.collateralMint,
         );
         handleRecordTrade({
           marketPda: win.market.marketPda,
@@ -614,7 +658,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
         setClaimConfettiKey((k) => k + 1);
         notify(
           "success",
-          `Claimed +${win.winningTokens.toFixed(2)} ${clusterConfig.collateralSymbol} directly to your wallet!`,
+          `Claimed +${formatCollateralAmount(win.winningTokens, clusterConfig.collateralDecimals)} ${clusterConfig.collateralSymbol} directly to your wallet!`,
           sig,
         );
         await Promise.all([refreshData(true), refreshBalances(), refreshWalletHoldings()]);
@@ -877,6 +921,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
 
       <WalletBar
         clusterConfig={clusterConfig}
+        onCollateralKindChange={handleCollateralKindChange}
         walletMode={effectiveMode}
         onWalletModeChange={setWalletMode}
         activePubkey={activePubkey}
@@ -982,7 +1027,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3 py-2">
                   <div className="text-[10px] uppercase text-zinc-500">Pool TVL</div>
                   <div className="font-mono text-base font-bold text-white tabular-nums">
-                    ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                    {clusterConfig.isNativeSolCollateral
+                      ? `◎ ${formatCollateralAmount(stats.totalTvl, 9)} SOL`
+                      : `$${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}
                   </div>
                 </div>
                 <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3 py-2">
@@ -1039,7 +1086,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                   market={featuredMarket}
                   client={activeClient}
                   readClient={readClient}
-                  collateralBalance={activeBalances?.usdc ?? null}
+                  collateralBalance={spendableCollateralBalance}
                   solBalance={activeBalances?.sol ?? null}
                   clusterConfig={clusterConfig}
                   nowSecs={nowSecs}
@@ -1116,7 +1163,9 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2.5">
                 <div className="text-[10px] uppercase text-zinc-500">Pool TVL</div>
                 <div className="font-mono text-lg font-bold text-white tabular-nums">
-                  ${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                  {clusterConfig.isNativeSolCollateral
+                    ? `◎ ${formatCollateralAmount(stats.totalTvl, 9)} SOL`
+                    : `$${stats.totalTvl.toLocaleString("en-US", { maximumFractionDigits: 2 })}`}
                 </div>
               </div>
               <div className="rounded-xl border border-white/[0.07] bg-zinc-950/75 px-3.5 py-2.5">
@@ -1136,18 +1185,20 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               <span className="inline-flex items-center gap-1.5 text-zinc-200">
                 <CheckCircle2
                   className={`h-3.5 w-3.5 ${
-                    (activeBalances?.usdc ?? 0) > 0
+                    (spendableCollateralBalance ?? 0) > 0
                       ? "text-emerald-400"
                       : "text-zinc-500"
                   }`}
                 />
                 <span>
                   <strong className="text-white">1.</strong>{" "}
-                  {(activeBalances?.usdc ?? 0) > 0
-                    ? `${activeBalances?.usdc.toFixed(0)} ${clusterConfig.collateralSymbol} Ready`
+                  {(spendableCollateralBalance ?? 0) > 0
+                    ? `${formatCollateralAmount(spendableCollateralBalance ?? 0, clusterConfig.collateralDecimals)} ${clusterConfig.collateralSymbol} Ready`
                     : clusterConfig.isMainnet
-                      ? "Connect Phantom / Solflare (Real USDC)"
-                      : "Free Demo Balance Ready"}
+                      ? `Connect Phantom / Solflare (${clusterConfig.collateralSymbol})`
+                      : clusterConfig.isNativeSolCollateral
+                        ? "Fund Devnet SOL to Trade SOL Pools"
+                        : "Free Demo Balance Ready"}
                 </span>
               </span>
               <span className="inline-flex items-center gap-1.5 text-zinc-200">
@@ -1637,7 +1688,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
                 client={activeClient}
                 readClient={readClient}
                 activePubkey={activePubkey}
-                collateralBalance={activeBalances?.usdc ?? null}
+                collateralBalance={spendableCollateralBalance}
                 includeAllDevnet={includeAllDevnet}
                 clusterConfig={clusterConfig}
                 nowSecs={nowSecs}
@@ -1663,10 +1714,11 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
               <LaunchStudio
                 prices={prices}
                 client={activeClient}
-                collateralBalance={activeBalances?.usdc ?? null}
+                collateralBalance={spendableCollateralBalance}
                 solBalance={activeBalances?.sol ?? null}
                 initialMode={launchInitialMode}
                 clusterConfig={clusterConfig}
+                onCollateralKindChange={handleCollateralKindChange}
                 resolverUrl={resolverUrl}
                 viaResolver={viaResolver}
                 resolverHealth={resolverHealth}
@@ -1720,7 +1772,7 @@ function PredictPulseDashboard({ runtime }: { runtime: WebRuntimeConfig }) {
             client={activeClient}
             readClient={readClient}
             activePubkey={activePubkey}
-            collateralBalance={activeBalances?.usdc ?? null}
+            collateralBalance={spendableCollateralBalance}
             solBalance={activeBalances?.sol ?? null}
             clusterConfig={clusterConfig}
             resolverUrl={resolverUrl}

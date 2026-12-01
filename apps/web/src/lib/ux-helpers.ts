@@ -1,4 +1,5 @@
 import {
+  WSOL_MINT_STR,
   formatStrikeUsd,
   quoteSwapFromState,
   type OracleMarketSpec,
@@ -143,7 +144,8 @@ export function estimateMarketBetPreview(
 ): EstimatedSwapPreview | null {
   if (!Number.isFinite(betUsdc) || betUsdc <= 0) return null;
   if (market.state.resolved || nowSecs >= market.endTs) return null;
-  const amountMicro = Math.floor(betUsdc * 1_000_000);
+  const unitScale = market.collateralMint === WSOL_MINT_STR ? 1_000_000_000 : 1_000_000;
+  const amountMicro = Math.floor(betUsdc * unitScale);
   if (amountMicro <= 0) return null;
 
   const targetSecondsLeft = Math.max(market.endTs - nowSecs, 1);
@@ -169,12 +171,12 @@ export function estimateMarketBetPreview(
   }
 
   if (quote.out <= 0) return null;
-  const outTokens = quote.out / 1_000_000;
+  const outTokens = quote.out / unitScale;
   const multiplier = outTokens / betUsdc;
   const roiPct = ((outTokens - betUsdc) / betUsdc) * 100;
   return {
     outTokens,
-    feeUsdc: quote.fee / 1_000_000,
+    feeUsdc: quote.fee / unitScale,
     multiplier,
     roiPct,
   };
@@ -205,12 +207,13 @@ export function selectFeaturedMarket(
   nowSecs: number,
   expectedCollateralMint: string,
 ): PulseMarketView | null {
+  const minPool = expectedCollateralMint === WSOL_MINT_STR ? 0.01 : 0.5;
   const candidates = markets.filter(
     (m) =>
       m.collateralMint === expectedCollateralMint &&
       !m.state.resolved &&
       m.endTs - nowSecs >= 45 &&
-      m.poolValueUsdc >= 0.5 &&
+      m.poolValueUsdc >= minPool &&
       m.oracleSpec !== null,
   );
   if (candidates.length === 0) return null;

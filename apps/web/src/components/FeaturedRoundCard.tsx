@@ -1,8 +1,19 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { solscanTxUrl, type PmAmmClient, type SwapDirection } from "@pm-amm/sdk";
 import { PublicKey } from "@solana/web3.js";
 import { ArrowDownRight, ArrowUpRight, Flame, Share2, SlidersHorizontal, Zap } from "lucide-react";
-import { ORACLE_FEEDS, evaluateOracleOutcome, formatCountdown, marketState, minOutput, parseMicroUnits, quoteSwapFromState, type ClusterConfig } from "@predict-pulse/shared";
+import {
+  ORACLE_FEEDS,
+  evaluateOracleOutcome,
+  formatCollateralAmount,
+  formatCountdown,
+  marketState,
+  minOutput,
+  parseMicroUnits,
+  quoteSwapFromState,
+  type ClusterConfig,
+} from "@predict-pulse/shared";
+import { sendSwapWithCollateral } from "../lib/collateral-tx";
 import {
   fetchSingleMarketAccount,
   formatOnChainError,
@@ -57,7 +68,8 @@ interface FeaturedRoundCardProps {
   onNotify: (kind: "success" | "error" | "info", msg: string, txSig?: string) => void;
 }
 
-const PRESET_AMOUNTS = ["1", "5", "10", "25"];
+const USDC_PRESET_AMOUNTS = ["1", "5", "10", "25"];
+const SOL_PRESET_AMOUNTS = ["0.05", "0.1", "0.25", "0.5"];
 
 export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: FeaturedRoundCardProps) {
   const {
@@ -82,7 +94,15 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
     onNotify,
   } = props;
 
-  const [betAmountStr, setBetAmountStr] = useState("5");
+  const isSolCollateral = clusterConfig.isNativeSolCollateral;
+  const colDecimals = clusterConfig.collateralDecimals;
+  const colScale = 10 ** colDecimals;
+  const presetAmounts = isSolCollateral ? SOL_PRESET_AMOUNTS : USDC_PRESET_AMOUNTS;
+
+  const [betAmountStr, setBetAmountStr] = useState(isSolCollateral ? "0.1" : "5");
+  useEffect(() => {
+    setBetAmountStr(isSolCollateral ? "0.1" : "5");
+  }, [isSolCollateral]);
   const [busyDir, setBusyDir] = useState<"usdcToYes" | "usdcToNo" | null>(null);
   const [confettiKey, setConfettiKey] = useState(0);
   const [lastCall, setLastCall] = useState<{
@@ -135,7 +155,7 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
       return;
     }
 
-    const amountMicro = parseMicroUnits(betAmountStr, 6);
+    const amountMicro = parseMicroUnits(betAmountStr, colDecimals);
     if (amountMicro <= 0) {
       onOpenModal(market, dir, betAmountStr);
       return;
@@ -155,20 +175,23 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
         onNotify("error", "Quote returned 0 output — adjust stake or open Trade modal.");
         return;
       }
-      const sig = await client.send.swap(
+      const sig = await sendSwapWithCollateral(
+        client,
         new PublicKey(market.marketPda),
         dir,
         amountMicro,
         minOutput(quote, 100),
+        market.collateralMint,
       );
       const sideLabel = dir === "usdcToYes" ? labels.yesAction : labels.noAction;
+      const outHuman = quote.out / colScale;
       setLastCall({
         marketPda: market.marketPda,
         question,
         sideLabel,
         amountStr: `${betAmountStr} ${clusterConfig.collateralSymbol}`,
-        estPayout: `${(quote.out / 1_000_000).toFixed(2)} ${clusterConfig.collateralSymbol}`,
-        multiplier: `${(quote.out / 1_000_000 / betNum).toFixed(2)}x`,
+        estPayout: `${formatCollateralAmount(outHuman, colDecimals)} ${clusterConfig.collateralSymbol}`,
+        multiplier: `${(outHuman / betNum).toFixed(2)}x`,
         txSig: sig,
       });
       const liveEntryPrice = spec
@@ -179,7 +202,7 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
         question,
         action: dir === "usdcToYes" ? "bet_yes" : "bet_no",
         stakeUsdc: betNum,
-        estTokens: quote.out / 1_000_000,
+        estTokens: outHuman,
         entryPriceUsd: liveEntryPrice,
         txSig: sig,
       });
@@ -276,7 +299,8 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
         )}
         <span className="text-slate-500">•</span>
         <span className="tabular-nums text-slate-400">
-          Pool TVL {market.poolValueUsdc.toFixed(1)} {clusterConfig.collateralSymbol}
+          Pool TVL {formatCollateralAmount(market.poolValueUsdc, colDecimals)}{" "}
+          {clusterConfig.collateralSymbol}
         </span>
         {viewMode === "pro" && (
           <span className="font-mono text-[11px] text-cyan-300">
@@ -322,9 +346,12 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-zinc-400">
           Quick Stake ({clusterConfig.collateralSymbol})
+          {isSolCollateral && (
+            <span className="ml-1.5 text-[10px] text-cyan-300/90">• Auto-wrap</span>
+          )}
         </span>
         <div className="flex gap-1.5">
-          {PRESET_AMOUNTS.map((amt) => (
+          {presetAmounts.map((amt) => (
             <button
               key={amt}
               type="button"
@@ -335,7 +362,7 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
                   : "bg-zinc-900 text-zinc-300 ring-1 ring-white/[0.1] hover:bg-zinc-800"
               }`}
             >
-              ${amt}
+              {isSolCollateral ? `◎${amt}` : `$${amt}`}
             </button>
           ))}
         </div>
@@ -360,7 +387,7 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
             </div>
             <div className="text-[11px] opacity-85 tabular-nums">
               {yesPreview
-                ? `Win ~${yesPreview.outTokens.toFixed(2)} ${clusterConfig.collateralSymbol}`
+                ? `Win ~${formatCollateralAmount(yesPreview.outTokens, colDecimals)} ${clusterConfig.collateralSymbol}`
                 : `Pool ${yesPct.toFixed(0)}%`}
             </div>
           </div>
@@ -386,7 +413,7 @@ export const FeaturedRoundCard = memo(function FeaturedRoundCard(props: Featured
             </div>
             <div className="text-[11px] opacity-85 tabular-nums">
               {noPreview
-                ? `Win ~${noPreview.outTokens.toFixed(2)} ${clusterConfig.collateralSymbol}`
+                ? `Win ~${formatCollateralAmount(noPreview.outTokens, colDecimals)} ${clusterConfig.collateralSymbol}`
                 : `Pool ${(100 - yesPct).toFixed(0)}%`}
             </div>
           </div>

@@ -14,7 +14,9 @@ import {
 } from "lucide-react";
 import {
   ORACLE_FEEDS,
+  WSOL_MINT_STR,
   computeDigitalOptionBps,
+  formatCollateralAmount,
   formatCountdown,
   formatStrikeUsd,
   shortenAddress,
@@ -74,13 +76,18 @@ export const MarketCard = memo(function MarketCard({
         })
       : market.fairYesBps;
   const fairPct = liveFairBps !== null ? liveFairBps / 100 : null;
+  const isSolMarket = market.collateralMint === WSOL_MINT_STR;
+  const colDecimals = isSolMarket ? 9 : 6;
+  const colScale = isSolMarket ? 1_000_000_000 : 1_000_000;
+  const displaySymbol = isSolMarket ? "SOL" : collateralSymbol;
+
   const liveLEff =
     market.lZero > 0 && !resolved
       ? market.lZero * Math.sqrt(Math.max(secondsLeft, 1))
       : market.state.lEff;
   const livePoolValueUsdc =
     !resolved && !expired && liveLEff > 0
-      ? poolValue(market.state.price, liveLEff) / 1_000_000
+      ? poolValue(market.state.price, liveLEff) / colScale
       : market.poolValueUsdc;
   const accent = spec ? ORACLE_FEEDS[spec.asset].accentColor : "#38bdf8";
 
@@ -97,13 +104,14 @@ export const MarketCard = memo(function MarketCard({
     market.endTs,
     nowSecs,
   );
+  const previewStake = isSolMarket ? 0.1 : 10;
   const yesPreview =
     !resolved && !expired && !foreignMint
-      ? estimateMarketBetPreview(market, "usdcToYes", 10, nowSecs)
+      ? estimateMarketBetPreview(market, "usdcToYes", previewStake, nowSecs)
       : null;
   const noPreview =
     !resolved && !expired && !foreignMint
-      ? estimateMarketBetPreview(market, "usdcToNo", 10, nowSecs)
+      ? estimateMarketBetPreview(market, "usdcToNo", previewStake, nowSecs)
       : null;
 
   const shareResolvedUrl =
@@ -112,7 +120,7 @@ export const MarketCard = memo(function MarketCard({
           kind: "win",
           question: humanQuestion,
           sideLabel: winner.toUpperCase(),
-          amountUsdc: `Pool TVL ${market.poolValueUsdc.toFixed(2)} ${collateralSymbol}`,
+          amountUsdc: `Pool TVL ${formatCollateralAmount(market.poolValueUsdc, colDecimals)} ${displaySymbol}`,
           appUrl: typeof window !== "undefined" ? window.location.origin : undefined,
         })
       : null;
@@ -157,6 +165,11 @@ export const MarketCard = memo(function MarketCard({
             {market.isGroupLeg && (
               <span className="rounded-md bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
                 Group Leg
+              </span>
+            )}
+            {isSolMarket && (
+              <span className="rounded-md bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300 ring-1 ring-cyan-400/35">
+                ◎ SOL
               </span>
             )}
             {foreignMint && (
@@ -356,7 +369,7 @@ export const MarketCard = memo(function MarketCard({
             <span>
               Pool TVL{" "}
               <strong className="text-slate-200">
-                {livePoolValueUsdc.toFixed(2)} {collateralSymbol}
+                {formatCollateralAmount(livePoolValueUsdc, colDecimals)} {displaySymbol}
               </strong>
             </span>
             <div className="flex items-center gap-2">
@@ -385,7 +398,7 @@ export const MarketCard = memo(function MarketCard({
             <span>
               Pool TVL{" "}
               <strong className="text-slate-200">
-                {livePoolValueUsdc.toFixed(2)} {collateralSymbol}
+                {formatCollateralAmount(livePoolValueUsdc, colDecimals)} {displaySymbol}
               </strong>
             </span>
             <a
@@ -415,16 +428,16 @@ export const MarketCard = memo(function MarketCard({
               type="button"
               onClick={() => onOpenTrade(market)}
               className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all active:scale-[0.98] ${
-                claimableWinTokens >= 0.01
+                claimableWinTokens >= (isSolMarket ? 0.001 : 0.01)
                   ? "bg-emerald-500 font-bold text-zinc-950 shadow-lg shadow-emerald-950/30 hover:bg-emerald-400"
                   : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30 hover:bg-emerald-500 hover:text-slate-950"
               }`}
             >
               {resolved ? (
-                claimableWinTokens >= 0.01 ? (
+                claimableWinTokens >= (isSolMarket ? 0.001 : 0.01) ? (
                   <>
-                    Claim +{claimableWinTokens.toFixed(2)} {collateralSymbol}{" "}
-                    <ArrowUpRight className="h-3.5 w-3.5" />
+                    Claim +{formatCollateralAmount(claimableWinTokens, colDecimals)}{" "}
+                    {displaySymbol} <ArrowUpRight className="h-3.5 w-3.5" />
                   </>
                 ) : (
                   <>

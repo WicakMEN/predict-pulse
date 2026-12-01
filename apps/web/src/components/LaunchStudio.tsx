@@ -5,14 +5,20 @@ import {
   ORACLE_ASSET_LIST,
   ORACLE_FEEDS,
   computeDigitalOptionBps,
+  formatCollateralAmount,
   formatPulseMarketName,
   roundStrikeForAsset,
   safeMarketDurationSecs,
   type ClusterConfig,
+  type CollateralKind,
   type OracleConsensusResult,
   type OracleOperator,
   type PulseAssetSymbol,
 } from "@predict-pulse/shared";
+import {
+  sendCreateMarketWithCollateral,
+  sendCreateVaultWithCollateral,
+} from "../lib/collateral-tx";
 import {
   createMarketViaResolver,
   createVaultViaResolver,
@@ -28,6 +34,7 @@ interface LaunchStudioProps {
   solBalance: number | null;
   initialMode?: "market" | "vault";
   clusterConfig: ClusterConfig;
+  onCollateralKindChange: (kind: CollateralKind) => void;
   resolverUrl: string;
   viaResolver: boolean;
   resolverHealth: ResolverHealthView | null;
@@ -43,6 +50,7 @@ export function LaunchStudio(props: LaunchStudioProps) {
     solBalance,
     initialMode = "market",
     clusterConfig,
+    onCollateralKindChange,
     resolverUrl,
     viaResolver,
     resolverHealth,
@@ -50,10 +58,14 @@ export function LaunchStudio(props: LaunchStudioProps) {
     onNotify,
   } = props;
 
-  const keeperHasSol = (resolverHealth?.balances?.sol ?? 0) >= 0.04;
+  const isSolCollateral = clusterConfig.isNativeSolCollateral;
+  const colDecimals = clusterConfig.collateralDecimals;
+  const keeperHasSol = (resolverHealth?.balances?.sol ?? 0) >= (isSolCollateral ? 0.08 : 0.04);
   const keeperAllowsPublic = resolverHealth?.allowPublicMarketCreation ?? true;
   const keeperReady = viaResolver && keeperAllowsPublic && keeperHasSol;
-  const maxPublicSeedUsdc = resolverHealth?.maxPublicSeedUsdc ?? 25;
+  const maxPublicSeedUsdc = isSolCollateral ? 0.25 : resolverHealth?.maxPublicSeedUsdc ?? 25;
+  const minMarketDeposit = isSolCollateral ? 0.02 : 1;
+  const minVaultTarget = isSolCollateral ? 0.01 : 1;
 
   const [mode, setMode] = useState<"market" | "vault">(initialMode);
   useEffect(() => {
@@ -65,8 +77,12 @@ export function LaunchStudio(props: LaunchStudioProps) {
   const [strikeTouched, setStrikeTouched] = useState(false);
   const [durationSecs, setDurationSecs] = useState(900); // 15m
   const [commitDurationSecs, setCommitDurationSecs] = useState(120); // 2m
-  const [depositUsdcStr, setDepositUsdcStr] = useState("15");
-  const [minTotalStr, setMinTotalStr] = useState("10");
+  const [depositUsdcStr, setDepositUsdcStr] = useState(isSolCollateral ? "0.1" : "15");
+  const [minTotalStr, setMinTotalStr] = useState(isSolCollateral ? "0.1" : "10");
+  useEffect(() => {
+    setDepositUsdcStr(isSolCollateral ? "0.1" : "15");
+    setMinTotalStr(isSolCollateral ? "0.1" : "10");
+  }, [isSolCollateral]);
   const [authorityMode, setAuthorityMode] = useState<"keeper" | "wallet">(
     keeperReady ? "keeper" : "wallet",
   );
@@ -141,8 +157,8 @@ export function LaunchStudio(props: LaunchStudioProps) {
     depositUsdcNum > collateralBalance;
   const invalidAmount =
     mode === "market"
-      ? !Number.isFinite(depositUsdcNum) || depositUsdcNum < 1
-      : !Number.isFinite(minTotalNum) || minTotalNum < 1;
+      ? !Number.isFinite(depositUsdcNum) || depositUsdcNum < minMarketDeposit
+      : !Number.isFinite(minTotalNum) || minTotalNum < minVaultTarget;
   const minWalletSol = mode === "market" ? 0.04 : 0.02;
   const walletMissingSol =
     authorityMode === "wallet" &&
@@ -181,10 +197,14 @@ export function LaunchStudio(props: LaunchStudioProps) {
         endTs: freshEndTs,
       });
 
+      const collateralMintStr = clusterConfig.collateralMint.toBase58();
+
       if (mode === "market") {
         const depositUsdc = Number(depositUsdcStr);
-        if (!Number.isFinite(depositUsdc) || depositUsdc < 1) {
-          throw new Error("Initial seed liquidity must be at least 1");
+        if (!Number.isFinite(depositUsdc) || depositUsdc < minMarketDeposit) {
+          throw new Error(
+            `Initial seed liquidity must be at least ${minMarketDeposit} ${clusterConfig.collateralSymbol}`,
+          );
         }
         if (authorityMode === "keeper" && viaResolver) {
           const res = await createMarketViaResolver(resolverUrl, {
@@ -193,27 +213,35 @@ export function LaunchStudio(props: LaunchStudioProps) {
             strike,
             durationSecs,
             depositUsdc,
+            collateralMint: collateralMintStr,
           });
           onNotify(
             "success",
-            `Launched Auto-Resolved Pulse Market (${res.depositUsdc} ${clusterConfig.collateralSymbol}): ${res.name}`,
+            `Launched Auto-Resolved Pulse Market (${formatCollateralAmount(res.depositUsdc, colDecimals)} ${clusterConfig.collateralSymbol}): ${res.name}`,
             res.signature,
           );
         } else {
           if (!client) throw new Error("Wallet not connected");
-          const res = await client.send.createMarket({
+          const res = await sendCreateMarketWithCollateral(client, {
             name: freshName,
             durationSecs: effectiveDurationSecs,
             initialPriceBps: fairBps,
-            depositUsdc,
+            depositAmount: depositUsdc,
+            collateralMintStr,
           });
-          onNotify("success", `Launched Self-Custody Market: ${freshName}`, res.signature);
+          onNotify(
+            "success",
+            `Launched Self-Custody ${clusterConfig.collateralSymbol} Market: ${freshName}`,
+            res.signature,
+          );
         }
         await onCreated("markets");
       } else {
         const minTotalUsdc = Number(minTotalStr);
-        if (!Number.isFinite(minTotalUsdc) || minTotalUsdc < 1) {
-          throw new Error("Minimum vault target must be at least 1");
+        if (!Number.isFinite(minTotalUsdc) || minTotalUsdc < minVaultTarget) {
+          throw new Error(
+            `Minimum vault target must be at least ${minVaultTarget} ${clusterConfig.collateralSymbol}`,
+          );
         }
         if (authorityMode === "keeper" && viaResolver) {
           const res = await createVaultViaResolver(resolverUrl, {
@@ -223,6 +251,7 @@ export function LaunchStudio(props: LaunchStudioProps) {
             commitDurationSecs,
             marketDurationSecs: durationSecs,
             minTotalUsdc,
+            collateralMint: collateralMintStr,
           });
           onNotify(
             "success",
@@ -231,13 +260,18 @@ export function LaunchStudio(props: LaunchStudioProps) {
           );
         } else {
           if (!client) throw new Error("Wallet not connected");
-          const res = await client.send.createVault({
+          const res = await sendCreateVaultWithCollateral(client, {
             name: freshName,
             commitDurationSecs,
             marketDurationSecs: durationSecs,
-            minTotalUsdc,
+            minTotal: minTotalUsdc,
+            collateralMintStr,
           });
-          onNotify("success", `Created Commitment Vault: ${freshName}`, res.signature);
+          onNotify(
+            "success",
+            `Created ${clusterConfig.collateralSymbol} Commitment Vault: ${freshName}`,
+            res.signature,
+          );
         }
         await onCreated("vaults");
       }
@@ -288,6 +322,44 @@ export function LaunchStudio(props: LaunchStudioProps) {
       </div>
 
       <div className="space-y-5">
+        {/* Stake / Collateral Currency Selector */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3.5 py-2.5">
+          <div>
+            <div className="text-xs font-semibold text-white">
+              Betting Collateral Currency
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {isSolCollateral
+                ? "Native SOL pools — auto-wraps SOL ↔ wSOL in 1 tx (1 winning share = 1.00 SOL)"
+                : `Stable ${clusterConfig.isMainnet ? "Circle USDC" : "Demo mUSDC"} pools (1 winning share = 1.00 ${clusterConfig.collateralSymbol})`}
+            </div>
+          </div>
+          <div className="flex rounded-lg bg-slate-900 p-0.5 ring-1 ring-slate-800">
+            <button
+              type="button"
+              onClick={() => onCollateralKindChange("usdc")}
+              className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors ${
+                clusterConfig.collateralKind === "usdc"
+                  ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/35"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {clusterConfig.isMainnet ? "USDC" : "mUSDC"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onCollateralKindChange("sol")}
+              className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors ${
+                clusterConfig.collateralKind === "sol"
+                  ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/35"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              ◎ SOL
+            </button>
+          </div>
+        </div>
+
         {/* Asset selector */}
         <div>
           <label className="mb-2 block text-xs font-medium text-slate-400">
@@ -414,7 +486,7 @@ export function LaunchStudio(props: LaunchStudioProps) {
               </div>
               <input
                 type="number"
-                min="1"
+                min={minMarketDeposit}
                 step="any"
                 value={depositUsdcStr}
                 onChange={(e) => setDepositUsdcStr(e.target.value)}
@@ -430,7 +502,8 @@ export function LaunchStudio(props: LaunchStudioProps) {
                 collateralBalance !== null &&
                 Number(depositUsdcStr) > collateralBalance && (
                   <p className="mt-1 text-[11px] text-rose-300">
-                    Exceeds your wallet balance ({collateralBalance.toFixed(2)}{" "}
+                    Exceeds your wallet balance (
+                    {formatCollateralAmount(collateralBalance, colDecimals)}{" "}
                     {clusterConfig.collateralSymbol}).
                   </p>
                 )}
@@ -458,7 +531,7 @@ export function LaunchStudio(props: LaunchStudioProps) {
                 </label>
                 <input
                   type="number"
-                  min="1"
+                  min={minVaultTarget}
                   step="any"
                   value={minTotalStr}
                   onChange={(e) => setMinTotalStr(e.target.value)}

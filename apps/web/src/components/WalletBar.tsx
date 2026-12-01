@@ -22,7 +22,12 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { maskRpcUrl, shortenAddress, type ClusterConfig } from "@predict-pulse/shared";
+import {
+  maskRpcUrl,
+  shortenAddress,
+  type ClusterConfig,
+  type CollateralKind,
+} from "@predict-pulse/shared";
 import type { BurnerStatus } from "../hooks/useBurnerWallet";
 import type { BurnerBalances, FundBurnerResult } from "../lib/burner";
 import type { ResolverHealthView } from "../lib/market-client";
@@ -39,6 +44,7 @@ export type WalletMode = "burner" | "adapter";
 
 interface WalletBarProps {
   clusterConfig: ClusterConfig;
+  onCollateralKindChange: (kind: CollateralKind) => void;
   walletMode: WalletMode;
   onWalletModeChange: (mode: WalletMode) => void;
   activePubkey: string | null;
@@ -69,6 +75,7 @@ interface WalletBarProps {
 export const WalletBar = memo(function WalletBar(props: WalletBarProps) {
   const {
     clusterConfig,
+    onCollateralKindChange,
     walletMode,
     onWalletModeChange,
     activePubkey,
@@ -201,12 +208,46 @@ export const WalletBar = memo(function WalletBar(props: WalletBarProps) {
                       ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35 hover:bg-amber-500/25"
                       : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/35 hover:bg-emerald-500/25"
                   }`}
-                  title="Switch between Devnet (Free Demo) & Mainnet (Real USDC)"
+                  title="Switch between Devnet (Free Demo) & Mainnet (Real Funds)"
                 >
                   {clusterConfig.isMainnet
-                    ? "MAINNET • REAL USDC"
-                    : "DEVNET • DEMO mUSDC"}
+                    ? clusterConfig.isNativeSolCollateral
+                      ? "MAINNET • REAL SOL"
+                      : "MAINNET • REAL USDC"
+                    : clusterConfig.isNativeSolCollateral
+                      ? "DEVNET • SOL POOLS"
+                      : "DEVNET • DEMO mUSDC"}
                 </button>
+                <div
+                  className="inline-flex rounded-full bg-zinc-900/95 p-0.5 ring-1 ring-white/[0.12]"
+                  role="group"
+                  aria-label="Collateral currency switcher"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onCollateralKindChange("usdc")}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                      clusterConfig.collateralKind === "usdc"
+                        ? "bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/40"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                    title={`Trade ${clusterConfig.isMainnet ? "USDC" : "mUSDC"} markets (1 win = 1.00 ${clusterConfig.isMainnet ? "USDC" : "mUSDC"})`}
+                  >
+                    {clusterConfig.isMainnet ? "USDC" : "mUSDC"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCollateralKindChange("sol")}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                      clusterConfig.collateralKind === "sol"
+                        ? "bg-cyan-500/25 text-cyan-300 ring-1 ring-cyan-400/40"
+                        : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                    title="Trade native SOL markets (auto-wraps SOL ↔ wSOL in 1 tx)"
+                  >
+                    ◎ SOL
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                 <button
@@ -392,19 +433,39 @@ export const WalletBar = memo(function WalletBar(props: WalletBarProps) {
                 ) : (
                   <>
                     <div className="flex items-center gap-2 text-xs tabular-nums">
-                      <span className="font-semibold text-emerald-300">
-                        {(balances?.usdc ?? 0).toFixed(2)} {clusterConfig.collateralSymbol}
-                      </span>
-                      <span className="text-slate-600">|</span>
-                      <span
-                        className={
-                          (balances?.sol ?? 0) < 0.002
-                            ? "font-semibold text-amber-300"
-                            : "text-slate-300"
-                        }
-                      >
-                        {(balances?.sol ?? 0).toFixed(4)} SOL
-                      </span>
+                      {clusterConfig.isNativeSolCollateral ? (
+                        <>
+                          <span
+                            className={`font-semibold ${
+                              (balances?.sol ?? 0) < 0.02 ? "text-amber-300" : "text-cyan-300"
+                            }`}
+                            title="Native SOL is auto-wrapped to wSOL in 1 tx when betting"
+                          >
+                            ◎ {(balances?.sol ?? 0).toFixed(4)} SOL
+                          </span>
+                          {(balances?.usdc ?? 0) > 0.0001 && (
+                            <span className="text-[11px] text-slate-400">
+                              (+{(balances?.usdc ?? 0).toFixed(3)} wSOL)
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-emerald-300">
+                            {(balances?.usdc ?? 0).toFixed(2)} {clusterConfig.collateralSymbol}
+                          </span>
+                          <span className="text-slate-600">|</span>
+                          <span
+                            className={
+                              (balances?.sol ?? 0) < 0.002
+                                ? "font-semibold text-amber-300"
+                                : "text-slate-300"
+                            }
+                          >
+                            {(balances?.sol ?? 0).toFixed(4)} SOL
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     {activePubkey && (
@@ -458,19 +519,39 @@ export const WalletBar = memo(function WalletBar(props: WalletBarProps) {
               <div className="flex flex-wrap items-center gap-2">
                 {activePubkey && balances && (
                   <div className="flex items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs tabular-nums ring-1 ring-slate-800">
-                    <span className="font-semibold text-emerald-300">
-                      {balances.usdc.toFixed(2)} {clusterConfig.collateralSymbol}
-                    </span>
-                    <span className="text-slate-600">|</span>
-                    <span
-                      className={
-                        !clusterConfig.isMainnet && balances.sol < 0.002
-                          ? "font-semibold text-amber-300"
-                          : "text-slate-300"
-                      }
-                    >
-                      {balances.sol.toFixed(4)} SOL
-                    </span>
+                    {clusterConfig.isNativeSolCollateral ? (
+                      <>
+                        <span
+                          className={`font-semibold ${
+                            balances.sol < 0.02 ? "text-amber-300" : "text-cyan-300"
+                          }`}
+                          title="Native SOL is auto-wrapped to wSOL in 1 tx when betting"
+                        >
+                          ◎ {balances.sol.toFixed(4)} SOL
+                        </span>
+                        {balances.usdc > 0.0001 && (
+                          <span className="text-[11px] text-slate-400">
+                            (+{balances.usdc.toFixed(3)} wSOL)
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-semibold text-emerald-300">
+                          {balances.usdc.toFixed(2)} {clusterConfig.collateralSymbol}
+                        </span>
+                        <span className="text-slate-600">|</span>
+                        <span
+                          className={
+                            !clusterConfig.isMainnet && balances.sol < 0.002
+                              ? "font-semibold text-amber-300"
+                              : "text-slate-300"
+                          }
+                        >
+                          {balances.sol.toFixed(4)} SOL
+                        </span>
+                      </>
+                    )}
                     {!clusterConfig.isMainnet && onRefillAdapter && (
                       <button
                         type="button"

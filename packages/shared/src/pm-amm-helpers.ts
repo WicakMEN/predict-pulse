@@ -221,6 +221,7 @@ export interface LpValueSummaryInput {
   reserveNoRaw: number;
   resolved: boolean;
   winner: "yes" | "no" | null;
+  decimals?: number;
 }
 
 export interface LpValueSummary {
@@ -254,15 +255,18 @@ export function computeLpValueSummary(input: LpValueSummaryInput): LpValueSummar
     reserveNoRaw,
     resolved,
     winner,
+    decimals = 6,
   } = input;
+
+  const scale = 10 ** decimals;
 
   const deltaYesUsdc =
     lpSharesNum > 0
-      ? Math.max(0, (cumYesPerShare - yesCheckpoint) * lpSharesNum) / 1_000_000
+      ? Math.max(0, (cumYesPerShare - yesCheckpoint) * lpSharesNum) / scale
       : 0;
   const deltaNoUsdc =
     lpSharesNum > 0
-      ? Math.max(0, (cumNoPerShare - noCheckpoint) * lpSharesNum) / 1_000_000
+      ? Math.max(0, (cumNoPerShare - noCheckpoint) * lpSharesNum) / scale
       : 0;
 
   const pendingResYesUsdc = deltaYesUsdc + Math.max(0, excessYesUsdc);
@@ -272,7 +276,7 @@ export function computeLpValueSummary(input: LpValueSummaryInput): LpValueSummar
 
   if (resolved && winner) {
     const winningPending = winner === "yes" ? pendingResYesUsdc : pendingResNoUsdc;
-    const winningWallet = (winner === "yes" ? walletYesRaw : walletNoRaw) / 1_000_000;
+    const winningWallet = (winner === "yes" ? walletYesRaw : walletNoRaw) / scale;
     return {
       poolSharePct,
       pendingResYesUsdc,
@@ -284,7 +288,7 @@ export function computeLpValueSummary(input: LpValueSummaryInput): LpValueSummar
   const sdkPnl = lpPositionPnl(
     lpSharesNum,
     totalLpSharesNum,
-    depositedUsdc * 1_000_000,
+    depositedUsdc * scale,
     price,
     lEff,
     cumYesPerShare,
@@ -304,7 +308,7 @@ export function computeLpValueSummary(input: LpValueSummaryInput): LpValueSummar
     poolSharePct: lpSharesNum > 0 ? sdkPnl.poolSharePct : 0,
     pendingResYesUsdc,
     pendingResNoUsdc,
-    estTotalValueUsdc: sdkPnl.currentValue / 1_000_000 + excessValueUsdc,
+    estTotalValueUsdc: sdkPnl.currentValue / scale + excessValueUsdc,
   };
 }
 

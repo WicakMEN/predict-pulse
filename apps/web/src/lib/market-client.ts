@@ -29,6 +29,7 @@ import {
   fetchJupiterV3Prices,
   fetchMarkets,
   fetchPythOnChainQuotes,
+  getCollateralDescriptor,
   marketState,
   parseOracleMarketName,
   selectOracleScopedMarkets,
@@ -132,11 +133,12 @@ export interface UserMarketPosition {
   lpExcessNo: number;
 }
 
-export function formatMicroFloor(rawMicro: number): string {
+export function formatMicroFloor(rawMicro: number, decimals = 6): string {
   const safeInt = Math.floor(Math.max(0, Number.isFinite(rawMicro) ? rawMicro : 0));
   if (safeInt === 0) return "0";
-  const whole = Math.floor(safeInt / 1_000_000);
-  const frac = String(safeInt % 1_000_000).padStart(6, "0").replace(/0+$/, "");
+  const unitScale = 10 ** decimals;
+  const whole = Math.floor(safeInt / unitScale);
+  const frac = String(safeInt % unitScale).padStart(decimals, "0").replace(/0+$/, "");
   return frac.length > 0 ? `${whole}.${frac}` : `${whole}`;
 }
 
@@ -416,11 +418,15 @@ export function buildMarketViewFromAccount(
   const startTs = m.startTs.toNumber();
   const state = marketState(m, nowSecs);
   const oracleSpec = parseOracleMarketName(name, endTs);
+  const colScale = getCollateralDescriptor(
+    m.collateralMint.toBase58(),
+    clusterConfig.cluster,
+  ).scale;
   const lZero = i80f48ToNumber(m.lZero);
-  const totalLpSharesUsdc = i80f48ToNumber(m.totalLpShares) / 1_000_000;
+  const totalLpSharesUsdc = i80f48ToNumber(m.totalLpShares) / colScale;
   const poolValueUsdc =
     state.lEff > 0 && !state.resolved
-      ? poolValue(state.price, state.lEff) / 1_000_000
+      ? poolValue(state.price, state.lEff) / colScale
       : 0;
 
   let spotPrice: number | null = null;
@@ -459,8 +465,8 @@ export function buildMarketViewFromAccount(
     endTs,
     initialPriceBps: m.initialPriceBps,
     lZero,
-    reserveYesUsdc: state.x / 1_000_000,
-    reserveNoUsdc: state.y / 1_000_000,
+    reserveYesUsdc: state.x / colScale,
+    reserveNoUsdc: state.y / colScale,
     totalLpSharesUsdc,
     poolValueUsdc,
     state,
@@ -511,7 +517,9 @@ export async function fetchUserMarketPosition(
   client: PmAmmClient,
   marketPda: PublicKey,
   owner: PublicKey,
+  collateralDecimals = 6,
 ): Promise<UserMarketPosition> {
+  const unitScale = 10 ** collateralDecimals;
   const yesAta = getAssociatedTokenAddressSync(client.yesMint(marketPda), owner);
   const noAta = getAssociatedTokenAddressSync(client.noMint(marketPda), owner);
 
@@ -547,12 +555,12 @@ export async function fetchUserMarketPosition(
     noBalanceRaw: noBal.raw,
     lpSharesBnStr: lpPos ? lpPos.shares.toString() : "0",
     lpSharesNum,
-    lpSharesHuman: lpSharesNum / 1_000_000,
-    lpDepositedUsdc: lpPos ? Number(lpPos.collateralDeposited.toString()) / 1_000_000 : 0,
+    lpSharesHuman: lpSharesNum / unitScale,
+    lpDepositedUsdc: lpPos ? Number(lpPos.collateralDeposited.toString()) / unitScale : 0,
     lpYesCheckpoint: lpPos ? i80f48ToNumber(lpPos.yesPerShareCheckpoint) : 0,
     lpNoCheckpoint: lpPos ? i80f48ToNumber(lpPos.noPerShareCheckpoint) : 0,
-    lpExcessYes: lpPos ? Number(lpPos.excessYes.toString()) / 1_000_000 : 0,
-    lpExcessNo: lpPos ? Number(lpPos.excessNo.toString()) / 1_000_000 : 0,
+    lpExcessYes: lpPos ? Number(lpPos.excessYes.toString()) / unitScale : 0,
+    lpExcessNo: lpPos ? Number(lpPos.excessNo.toString()) / unitScale : 0,
   };
 }
 
@@ -560,9 +568,11 @@ export async function fetchUserVaultPositionsBatch(
   client: PmAmmClient,
   vaultPdas: string[],
   owner: PublicKey,
+  collateralDecimals = 6,
 ): Promise<Record<string, UserVaultPosition | null>> {
   const out: Record<string, UserVaultPosition | null> = {};
   if (vaultPdas.length === 0) return out;
+  const unitScale = 10 ** collateralDecimals;
 
   const commitPdas = vaultPdas.map((pda) =>
     client.commitPosition(new PublicKey(pda), owner),
@@ -588,8 +598,8 @@ export async function fetchUserVaultPositionsBatch(
           noAmount: { toString(): string };
           claimed: boolean;
         };
-        const yesAmountUsdc = Number(pos.yesAmount.toString()) / 1_000_000;
-        const noAmountUsdc = Number(pos.noAmount.toString()) / 1_000_000;
+        const yesAmountUsdc = Number(pos.yesAmount.toString()) / unitScale;
+        const noAmountUsdc = Number(pos.noAmount.toString()) / unitScale;
         out[vaultKey] = {
           yesAmountUsdc,
           noAmountUsdc,
@@ -608,11 +618,13 @@ export async function fetchUserVaultPosition(
   client: PmAmmClient,
   vaultPda: PublicKey,
   owner: PublicKey,
+  collateralDecimals = 6,
 ): Promise<UserVaultPosition | null> {
   const pos = await client.fetchCommitPosition(vaultPda, owner);
   if (!pos) return null;
-  const yesAmountUsdc = Number(pos.yesAmount.toString()) / 1_000_000;
-  const noAmountUsdc = Number(pos.noAmount.toString()) / 1_000_000;
+  const unitScale = 10 ** collateralDecimals;
+  const yesAmountUsdc = Number(pos.yesAmount.toString()) / unitScale;
+  const noAmountUsdc = Number(pos.noAmount.toString()) / unitScale;
   return {
     yesAmountUsdc,
     noAmountUsdc,
@@ -634,6 +646,7 @@ export type MarketQueryScope = "oracle" | "all" | "resolver";
 export async function fetchResolverBundle(
   resolverUrl: string,
   scope: MarketQueryScope,
+  collateralMint?: string,
 ): Promise<{
   health: ResolverHealthView;
   markets: PulseMarketView[];
@@ -643,6 +656,9 @@ export async function fetchResolverBundle(
   if (!resolverUrl) return null;
   const includeAll = scope === "all";
   const includeOracle = scope === "oracle";
+  const mintParam = collateralMint
+    ? `&collateralMint=${encodeURIComponent(collateralMint)}`
+    : "";
   try {
     const health = await fetchJson<ResolverHealthView>(
       `${resolverUrl}/health`,
@@ -653,12 +669,12 @@ export async function fetchResolverBundle(
 
     const [marketsRes, vaultsRes, resRes] = await Promise.all([
       fetchJson<{ ok: boolean; markets: PulseMarketView[] }>(
-        `${resolverUrl}/api/markets?includeAll=${includeAll ? "true" : "false"}&includeOracle=${includeOracle ? "true" : "false"}`,
+        `${resolverUrl}/api/markets?includeAll=${includeAll ? "true" : "false"}&includeOracle=${includeOracle ? "true" : "false"}${mintParam}`,
         undefined,
         12_000,
       ),
       fetchJson<{ ok: boolean; vaults: PulseVaultView[] }>(
-        `${resolverUrl}/api/vaults?includeAll=${includeAll ? "true" : "false"}`,
+        `${resolverUrl}/api/vaults?includeAll=${includeAll ? "true" : "false"}${mintParam}`,
         undefined,
         12_000,
       ),
@@ -781,6 +797,7 @@ export async function createMarketViaResolver(
     strike: number;
     durationSecs: number;
     depositUsdc: number;
+    collateralMint?: string;
   },
 ): Promise<{
   marketId: number;
@@ -807,6 +824,7 @@ export async function createVaultViaResolver(
     commitDurationSecs: number;
     marketDurationSecs: number;
     minTotalUsdc: number;
+    collateralMint?: string;
   },
 ): Promise<{
   vaultId: number;

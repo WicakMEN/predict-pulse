@@ -1,8 +1,10 @@
 import {
   PM_AMM_PROGRAM_ID_STR,
   normalizeCluster,
+  normalizeCollateralKind,
   resolveClusterConfig,
   type ClusterConfig,
+  type CollateralKind,
   type SolanaCluster,
 } from "@predict-pulse/shared";
 
@@ -16,10 +18,12 @@ export interface LoadWebRuntimeOptions {
   location?: { hostname?: string } | null;
   clusterOverride?: SolanaCluster | null;
   rpcOverride?: string;
+  collateralKind?: CollateralKind | null;
 }
 
 const RPC_OVERRIDE_STORAGE_KEY = "predict-pulse:rpc-override";
 const CLUSTER_OVERRIDE_STORAGE_KEY = "predict-pulse:cluster-override";
+const COLLATERAL_KIND_STORAGE_KEY = "predict-pulse:collateral-kind";
 const DEFAULT_LOCAL_RESOLVER_URL = "http://localhost:8787";
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
@@ -130,6 +134,26 @@ export function setSavedClusterOverride(cluster: SolanaCluster | ""): void {
   }
 }
 
+export function getSavedCollateralKind(): CollateralKind {
+  try {
+    const raw = globalThis.localStorage?.getItem(COLLATERAL_KIND_STORAGE_KEY);
+    return normalizeCollateralKind(raw);
+  } catch {
+    return "usdc";
+  }
+}
+
+export function setSavedCollateralKind(kind: CollateralKind): void {
+  try {
+    globalThis.localStorage?.setItem(
+      COLLATERAL_KIND_STORAGE_KEY,
+      normalizeCollateralKind(kind),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadWebRuntimeConfig(
   options: LoadWebRuntimeOptions = {},
 ): WebRuntimeConfig {
@@ -143,13 +167,21 @@ export function loadWebRuntimeConfig(
   const activeCluster = clusterOverride ?? envCluster;
   const clusterOverriddenDifferent =
     clusterOverride !== null && clusterOverride !== envCluster;
+  const collateralKind =
+    options.collateralKind !== undefined && options.collateralKind !== null
+      ? normalizeCollateralKind(options.collateralKind)
+      : getSavedCollateralKind();
 
   const clusterConfig = resolveClusterConfig({
     cluster: activeCluster,
     rpcUrl: rpcOverride || (clusterOverriddenDifferent ? "" : env.VITE_RPC_URL),
     mainnetPythRpcUrl: env.VITE_MAINNET_PYTH_RPC_URL,
     programId: env.VITE_PM_AMM_PROGRAM_ID || PM_AMM_PROGRAM_ID_STR,
-    collateralMint: clusterOverriddenDifferent ? "" : env.VITE_COLLATERAL_MINT,
+    collateralKind,
+    collateralMint:
+      collateralKind === "sol" || clusterOverriddenDifferent
+        ? ""
+        : env.VITE_COLLATERAL_MINT,
   });
 
   const defaultResolverUrl = resolveDefaultResolverUrl(options.location);

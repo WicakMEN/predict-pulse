@@ -2,6 +2,7 @@ import cors from "cors";
 import express, { type Express } from "express";
 import {
   PROTOCOL_LIMITS,
+  WSOL_MINT_STR,
   isSupportedAsset,
   maskRpcUrl,
   type OracleOperator,
@@ -114,7 +115,15 @@ export function createResolverApp(deps: {
         req.query.includeAll === "1" || req.query.includeAll === "true";
       const includeOracle =
         req.query.includeOracle === "1" || req.query.includeOracle === "true";
-      const markets = await keeper.listMarkets({ includeAll, includeOracle });
+      const collateralMint =
+        typeof req.query.collateralMint === "string" && req.query.collateralMint.trim()
+          ? req.query.collateralMint.trim()
+          : undefined;
+      const markets = await keeper.listMarkets({
+        includeAll,
+        includeOracle,
+        collateralMint,
+      });
       res.json({
         ok: true,
         resolverPubkey: keeper.resolverPubkey.toBase58(),
@@ -133,7 +142,11 @@ export function createResolverApp(deps: {
     try {
       const includeAll =
         req.query.includeAll === "1" || req.query.includeAll === "true";
-      const vaults = await keeper.listVaults({ includeAll });
+      const collateralMint =
+        typeof req.query.collateralMint === "string" && req.query.collateralMint.trim()
+          ? req.query.collateralMint.trim()
+          : undefined;
+      const vaults = await keeper.listVaults({ includeAll, collateralMint });
       res.json({
         ok: true,
         resolverPubkey: keeper.resolverPubkey.toBase58(),
@@ -172,8 +185,11 @@ export function createResolverApp(deps: {
       const operator = String(body.operator ?? ">=") as OracleOperator;
       const strike = Number(body.strike);
       const durationSecs = Number(body.durationSecs ?? 900);
+      const requestedMint =
+        typeof body.collateralMint === "string" ? body.collateralMint.trim() : "";
+      const isWsol = requestedMint === WSOL_MINT_STR;
       const requestedDeposit =
-        body.depositUsdc !== undefined ? Number(body.depositUsdc) : 10;
+        body.depositUsdc !== undefined ? Number(body.depositUsdc) : isWsol ? 0.1 : 10;
 
       if (!isSupportedAsset(asset)) {
         res.status(400).json({
@@ -204,21 +220,24 @@ export function createResolverApp(deps: {
         });
         return;
       }
-      if (!Number.isFinite(requestedDeposit) || requestedDeposit < 1) {
+      const minDeposit = isWsol ? 0.02 : 1;
+      if (!Number.isFinite(requestedDeposit) || requestedDeposit < minDeposit) {
         res.status(400).json({
           ok: false,
-          error: "depositUsdc must be >= 1",
+          error: isWsol ? "SOL deposit must be >= 0.02 SOL" : "depositUsdc must be >= 1",
         });
         return;
       }
 
-      const depositUsdc = Math.min(requestedDeposit, config.maxPublicSeedUsdc);
+      const maxDeposit = isWsol ? 0.25 : config.maxPublicSeedUsdc;
+      const depositUsdc = Math.min(requestedDeposit, maxDeposit);
       const created = await keeper.createPulseMarket({
         asset,
         operator,
         strike,
         durationSecs,
         depositUsdc,
+        collateralMint: isWsol ? WSOL_MINT_STR : undefined,
       });
 
       res.status(201).json({ ok: true, ...created });
@@ -246,7 +265,10 @@ export function createResolverApp(deps: {
       const strike = Number(body.strike);
       const commitDurationSecs = Number(body.commitDurationSecs ?? 120);
       const marketDurationSecs = Number(body.marketDurationSecs ?? 900);
-      const minTotalUsdc = Number(body.minTotalUsdc ?? 10);
+      const requestedMint =
+        typeof body.collateralMint === "string" ? body.collateralMint.trim() : "";
+      const isWsol = requestedMint === WSOL_MINT_STR;
+      const minTotalUsdc = Number(body.minTotalUsdc ?? (isWsol ? 0.1 : 10));
 
       if (!isSupportedAsset(asset)) {
         res.status(400).json({
@@ -288,8 +310,12 @@ export function createResolverApp(deps: {
         });
         return;
       }
-      if (!Number.isFinite(minTotalUsdc) || minTotalUsdc < 1 || minTotalUsdc > 1_000_000) {
-        res.status(400).json({ ok: false, error: "minTotalUsdc must be between 1 and 1,000,000" });
+      const minFloor = isWsol ? 0.01 : 1;
+      if (!Number.isFinite(minTotalUsdc) || minTotalUsdc < minFloor || minTotalUsdc > 1_000_000) {
+        res.status(400).json({
+          ok: false,
+          error: `minTotalUsdc must be between ${minFloor} and 1,000,000`,
+        });
         return;
       }
 
@@ -300,6 +326,7 @@ export function createResolverApp(deps: {
         commitDurationSecs,
         marketDurationSecs,
         minTotalUsdc,
+        collateralMint: isWsol ? WSOL_MINT_STR : undefined,
       });
 
       res.status(201).json({ ok: true, ...created });

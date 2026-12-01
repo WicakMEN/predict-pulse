@@ -1,23 +1,42 @@
-import { PublicKey, type Connection } from "@solana/web3.js";
+import type { AnchorProvider } from "@anchor-lang/core";
 import {
+  ComputeBudgetProgram,
+  PublicKey,
+  SystemProgram,
+  type Connection,
+  type TransactionInstruction,
+} from "@solana/web3.js";
+import {
+  NATIVE_MINT,
+  createAssociatedTokenAccountIdempotentInstruction,
+  createCloseAccountInstruction,
+  createSyncNativeInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
+import {
+  CU,
+  PmAmmClient,
   decodeName,
   i80f48ToNumber,
   poolValue,
+  randomU48,
   solscanAccountUrl,
   solscanTxUrl,
+  toRaw,
   type CommitmentVaultAccount,
   type MarketAccount,
-  type PmAmmClient,
 } from "@pm-amm/sdk";
 import {
   MARKET_ACCOUNT_SIZE,
   ORACLE_ASSET_LIST,
   ORACLE_FEEDS,
   PROTOCOL_LIMITS,
+  WSOL_MINT_STR,
   computeDigitalOptionBps,
   evaluateOracleOutcome,
   fetchMarkets,
   formatPulseMarketName,
+  getCollateralDescriptor,
   isSupportedAsset,
   marketState,
   parseOracleMarketName,
@@ -102,6 +121,7 @@ export interface CreatePulseMarketInput {
   strike: number;
   durationSecs: number;
   depositUsdc?: number;
+  collateralMint?: string;
 }
 
 export interface CreatePulseVaultInput {
@@ -111,6 +131,7 @@ export interface CreatePulseVaultInput {
   commitDurationSecs: number;
   marketDurationSecs: number;
   minTotalUsdc: number;
+  collateralMint?: string;
 }
 
 export class PulseKeeper {
@@ -210,11 +231,15 @@ export class PulseKeeper {
     const startTs = m.startTs.toNumber();
     const state = marketState(m, nowSecs);
     const oracleSpec = parseOracleMarketName(name, endTs);
+    const colScale = getCollateralDescriptor(
+      m.collateralMint.toBase58(),
+      this.config.clusterConfig.cluster,
+    ).scale;
     const lZero = i80f48ToNumber(m.lZero);
-    const totalLpSharesUsdc = i80f48ToNumber(m.totalLpShares) / 1_000_000;
+    const totalLpSharesUsdc = i80f48ToNumber(m.totalLpShares) / colScale;
     const poolValueUsdc =
       state.lEff > 0 && !state.resolved
-        ? poolValue(state.price, state.lEff) / 1_000_000
+        ? poolValue(state.price, state.lEff) / colScale
         : 0;
 
     let spotPrice: number | null = null;
@@ -255,8 +280,8 @@ export class PulseKeeper {
       endTs,
       initialPriceBps: m.initialPriceBps,
       lZero,
-      reserveYesUsdc: state.x / 1_000_000,
-      reserveNoUsdc: state.y / 1_000_000,
+      reserveYesUsdc: state.x / colScale,
+      reserveNoUsdc: state.y / colScale,
       totalLpSharesUsdc,
       poolValueUsdc,
       state,
@@ -303,7 +328,7 @@ export class PulseKeeper {
   }
 
   async listMarkets(
-    opts: { includeAll?: boolean; includeOracle?: boolean } = {},
+    opts: { includeAll?: boolean; includeOracle?: boolean; collateralMint?: string } = {},
   ): Promise<EnrichedPulseMarket[]> {
     const nowSecs = Math.floor(Date.now() / 1000);
     const needGlobal = Boolean(opts.includeAll || opts.includeOracle);
@@ -315,7 +340,8 @@ export class PulseKeeper {
     const enriched = rawMarkets.map(({ publicKey, account }) =>
       this.enrichMarket(publicKey, account, snapshot, nowSecs),
     );
-    const expectedMint = this.config.clusterConfig.collateralMint.toBase58();
+    const expectedMint =
+      opts.collateralMint?.trim() || this.config.clusterConfig.collateralMint.toBase58();
 
     if (opts.includeAll) {
       return selectOracleScopedMarkets(enriched, expectedMint, true);
@@ -326,7 +352,9 @@ export class PulseKeeper {
     return selectOracleScopedMarkets(enriched, expectedMint, true);
   }
 
-  async listVaults(opts: { includeAll?: boolean } = {}): Promise<EnrichedPulseVault[]> {
+  async listVaults(
+    opts: { includeAll?: boolean; collateralMint?: string } = {},
+  ): Promise<EnrichedPulseVault[]> {
     const nowSecs = Math.floor(Date.now() / 1000);
     const [snapshot, allVaults] = await Promise.all([
       this.oracle.getSnapshot(false),
@@ -336,7 +364,8 @@ export class PulseKeeper {
     const enriched = allVaults.map(({ publicKey, account }) =>
       this.enrichVault(publicKey, account, snapshot, nowSecs),
     );
-    const expectedMint = this.config.clusterConfig.collateralMint.toBase58();
+    const expectedMint =
+      opts.collateralMint?.trim() || this.config.clusterConfig.collateralMint.toBase58();
 
     const filtered = opts.includeAll
       ? enriched
@@ -397,18 +426,66 @@ export class PulseKeeper {
       annualVol: ORACLE_FEEDS[input.asset].defaultAnnualVol,
     });
 
+    const targetMintStr =
+      input.collateralMint?.trim() || this.config.clusterConfig.collateralMint.toBase58();
+    const isWsol = targetMintStr === WSOL_MINT_STR;
+
     const depositUsdc =
       input.depositUsdc !== undefined && Number.isFinite(input.depositUsdc) && input.depositUsdc > 0
         ? input.depositUsdc
-        : this.config.defaultSeedLiquidityUsdc;
+        : isWsol
+          ? 0.1
+          : this.config.defaultSeedLiquidityUsdc;
 
-    const created = await this.client.send.createMarket({
-      name,
-      durationSecs: effectiveDurationSecs,
-      initialPriceBps,
-      depositUsdc,
-      collateralMint: this.config.clusterConfig.collateralMint,
-    });
+    let created: { marketId: number; marketPda: string; signature: string };
+    if (isWsol) {
+      const authority = this.resolverPubkey;
+      const marketId = randomU48();
+      const market = this.client.marketPda(marketId);
+      const endTs = Math.floor(Date.now() / 1000) + effectiveDurationSecs;
+      const userWsol = getAssociatedTokenAddressSync(NATIVE_MINT, authority);
+      const lamports = toRaw(depositUsdc, 9);
+      const ixs: TransactionInstruction[] = [
+        ComputeBudgetProgram.setComputeUnitLimit({ units: CU.HEAVY }),
+        createAssociatedTokenAccountIdempotentInstruction(
+          authority,
+          userWsol,
+          authority,
+          NATIVE_MINT,
+        ),
+        SystemProgram.transfer({
+          fromPubkey: authority,
+          toPubkey: userWsol,
+          lamports,
+        }),
+        createSyncNativeInstruction(userWsol),
+        await this.client.ix.initializeMarket({
+          authority,
+          marketId,
+          endTs,
+          name,
+          initialPriceBps,
+          collateralMint: NATIVE_MINT,
+        }),
+        await this.client.ix.depositLiquidity({
+          signer: authority,
+          market,
+          amount: lamports,
+          collateralMint: NATIVE_MINT,
+        }),
+        createCloseAccountInstruction(userWsol, authority, authority),
+      ];
+      const signature = await this.client.sendIxs(ixs);
+      created = { marketId, marketPda: market.toBase58(), signature };
+    } else {
+      created = await this.client.send.createMarket({
+        name,
+        durationSecs: effectiveDurationSecs,
+        initialPriceBps,
+        depositUsdc,
+        collateralMint: new PublicKey(targetMintStr),
+      });
+    }
 
     this.auditStore.addTrackedMarket(created.marketPda);
     this.cachedAllMarkets = null;
@@ -447,8 +524,12 @@ export class PulseKeeper {
         `Market duration must be at least ${PROTOCOL_LIMITS.MIN_MARKET_DURATION_SECS} seconds`,
       );
     }
-    if (!Number.isFinite(input.minTotalUsdc) || input.minTotalUsdc < 1) {
-      throw new Error("minTotalUsdc must be at least 1");
+    const targetMintStr =
+      input.collateralMint?.trim() || this.config.clusterConfig.collateralMint.toBase58();
+    const isWsol = targetMintStr === WSOL_MINT_STR;
+    const minFloor = isWsol ? 0.01 : 1;
+    if (!Number.isFinite(input.minTotalUsdc) || input.minTotalUsdc < minFloor) {
+      throw new Error(`minTotalUsdc must be at least ${minFloor}`);
     }
 
     const nowSecs = Math.floor(Date.now() / 1000);
@@ -462,12 +543,39 @@ export class PulseKeeper {
       endTs: nowSecs + totalLifetimeSecs,
     });
 
-    const created = await this.client.send.createVault({
-      name,
-      commitDurationSecs: Math.floor(input.commitDurationSecs),
-      marketDurationSecs: Math.floor(input.marketDurationSecs),
-      minTotalUsdc: input.minTotalUsdc,
-    });
+    let created: { vaultId: number; vaultPda: string; signature: string };
+    if (isWsol) {
+      const anchorProvider = this.client.program?.provider as AnchorProvider | undefined;
+      if (!anchorProvider) {
+        throw new Error("Resolver AnchorProvider unavailable for wSOL vault creation");
+      }
+      const solClient = PmAmmClient.fromProvider(
+        anchorProvider,
+        this.client.programId,
+        NATIVE_MINT,
+      );
+      const vaultId = randomU48();
+      const ix = await solClient.ix.initializeVault({
+        authority: this.resolverPubkey,
+        vaultId,
+        name,
+        commitDurationSecs: Math.floor(input.commitDurationSecs),
+        marketDurationSecs: Math.floor(input.marketDurationSecs),
+        minTotal: toRaw(input.minTotalUsdc, 9),
+      });
+      const signature = await solClient.sendIxs([
+        ComputeBudgetProgram.setComputeUnitLimit({ units: CU.DEFAULT }),
+        ix,
+      ]);
+      created = { vaultId, vaultPda: solClient.vaultPda(vaultId).toBase58(), signature };
+    } else {
+      created = await this.client.send.createVault({
+        name,
+        commitDurationSecs: Math.floor(input.commitDurationSecs),
+        marketDurationSecs: Math.floor(input.marketDurationSecs),
+        minTotalUsdc: input.minTotalUsdc,
+      });
+    }
 
     this.auditStore.addTrackedVault(created.vaultPda);
 
@@ -596,7 +704,7 @@ export class PulseKeeper {
       if (launchCandidates.length > 0) {
         const balances = await this.getBalances().catch(() => ({ sol: 0, collateral: 0 }));
         let availableSol = balances.sol;
-        for (const { publicKey } of launchCandidates) {
+        for (const { publicKey, account } of launchCandidates) {
           const vaultPdaStr = publicKey.toBase58();
           if (availableSol < 0.03) {
             errors.push(
@@ -606,7 +714,20 @@ export class PulseKeeper {
             continue;
           }
           try {
-            const launched = await this.client.send.launchVaultMarket(publicKey);
+            const anchorProvider = this.client.program?.provider as
+              | AnchorProvider
+              | undefined;
+            const launchClient =
+              this.client.collateralMint &&
+              !account.collateralMint.equals(this.client.collateralMint) &&
+              anchorProvider
+                ? PmAmmClient.fromProvider(
+                    anchorProvider,
+                    this.client.programId,
+                    account.collateralMint,
+                  )
+                : this.client;
+            const launched = await launchClient.send.launchVaultMarket(publicKey);
             this.auditStore.addTrackedMarket(launched.marketPda);
             this.cooldownUntil.delete(`launch:${vaultPdaStr}`);
             this.cachedAllMarkets = null;

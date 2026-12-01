@@ -44,6 +44,26 @@ export function useBurnerWallet(
   useEffect(() => {
     if (!keypair) return;
     let cancelled = false;
+
+    // In SOL-collateral mode, read balances directly without re-triggering the mUSDC faucet
+    if (clusterConfig.isNativeSolCollateral) {
+      getBurnerBalances(connection, keypair.publicKey, clusterConfig.collateralMint)
+        .then((b) => {
+          if (cancelled) return;
+          setBalances(b);
+          setError(null);
+          setStatus("ready");
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setError(err instanceof Error ? err.message : String(err));
+          setStatus("error");
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     setStatus("funding");
     ensureBurnerFunded(connection, keypair.publicKey, clusterConfig)
       .then(({ balances: b, fund }) => {
