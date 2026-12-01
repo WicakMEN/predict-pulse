@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: predict-pulse-oracle-resolver
+    runtime: docker
+    dockerfilePath: ./apps/oracle-resolver/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8787"
+      - key: SOLANA_CLUSTER
+        value: devnet
+      - key: SOLANA_RPC_URL
+        value: https://api.devnet.solana.com
+      - key: MAINNET_PYTH_RPC_URL
+        value: https://api.mainnet-beta.solana.com
+      - key: PM_AMM_PROGRAM_ID
+        value: GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y
+      - key: KEEPER_ENABLED
+        value: "true"
+      - key: KEEPER_POLL_INTERVAL_MS
+        value: "15000"
+      - key: AUTO_SEED_ON_BOOT
+        value: "false"
+      - key: ALLOW_PUBLIC_MARKET_CREATION
+        value: "true"
+      - key: MAX_PUBLIC_SEED_USDC
+        value: "25"
+      - key: RESOLVER_PRIVATE_KEY
+        sync: false
