@@ -14,3 +14,4 @@ apps/oracle-resolver/data/*.json
 !apps/oracle-resolver/data/.gitkeep
 .DS_Store
 Thumbs.db
+demo-assets/
